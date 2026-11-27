@@ -1,0 +1,156 @@
+"""Kit extension: the virtual OpenCR's hardware is the Isaac articulation.
+
+Power on at the first physics step after Play (the servos start where the joints are), then every physics step:
+servo setpoints (firmware + XM430 profiles in libvopencr.so) -> joint drive targets, joint state -> servos,
+the asset's IsaacImuSensor -> the ICM-20648 chip.
+Stop leaves the board powered like the real one; the next Play re-syncs the servos to the reset pose.
+The SBC side: ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=virtual (port: the setting
+exts."turtlebot.vopencr".port, default /tmp/vopencr = the launch default for mode:=virtual).
+"""
+import math
+
+import carb
+import numpy as np
+import omni.ext
+import omni.physx
+import omni.timeline
+import omni.usd
+from pxr import Usd, UsdPhysics
+
+from .native import Board
+
+WHEELS = ['wheel_left_joint', 'wheel_right_joint']
+ARM = ['joint1', 'joint2', 'joint3', 'joint4', 'gripper_left_joint']
+# Gripper servo angle -> finger travel. ponytail: the plugin's RAD_TO_METER (-0.015 m/rad) taken as the real
+# linkage; measure finger opening vs servo ticks on the robot and replace.
+GRIPPER_M_PER_RAD = -0.015
+G = 9.80665
+
+
+class Plant:
+    """Isaac access for the servos and the IMU chip (the only part of the board that is not firmware).
+    The IMU chip reads the robot asset's IsaacImuSensor prim (imu_link/imu, payloads/sensors.usda)."""
+
+    def __init__(self, body, imu_path):
+        from isaacsim.sensors.experimental.physics import IMUSensor
+        self.body, self.imu = body, IMUSensor(imu_path)
+        # ICM-20648 noise from the prim's noise:* attributes (payloads/sensors.usda): white noise every sample, a bias per
+        # board power-on (set by the extension through draw_bias, so it survives Stop/Play like the real chip's)
+        prim = omni.usd.get_context().get_stage().GetPrimAtPath(imu_path)
+        get = lambda name: float(prim.GetAttribute(name).Get() or 0.0) if prim.HasAttribute(name) else 0.0  # noqa: E731
+        self.gyro_std, self.acc_std = math.radians(get('noise:gyro_std_dps')), get('noise:accel_std_g') * G
+        self.gyro_bias_std, self.acc_bias_std = math.radians(get('noise:gyro_bias_dps')), get('noise:accel_bias_g') * G
+        self.rng = np.random.default_rng()
+        self.bias = (np.zeros(3), np.zeros(3))
+        names = list(body.dof_names)
+        self.wi = [names.index(n) for n in WHEELS]
+        self.ai = [names.index(n) for n in ARM]
+        self.wheel_dofs, self.arm_dofs = body.get_dof_indices(WHEELS), body.get_dof_indices(ARM)
+        self.wheel_raw, self.wheel_turns = None, [0.0, 0.0]  # multi-turn wheel encoder (Isaac wraps the angle)
+
+    def draw_bias(self):
+        return self.rng.normal(0, self.gyro_bias_std, 3), self.rng.normal(0, self.acc_bias_std, 3)
+
+    def servo_angles(self, pos):
+        return [float(pos[i]) for i in self.ai[:4]] + [float(pos[self.ai[4]]) / GRIPPER_M_PER_RAD]
+
+    def apply(self, wheel_vel, servo_pos):
+        self.body.set_dof_velocity_targets(list(wheel_vel), dof_indices=self.wheel_dofs)
+        self.body.set_dof_position_targets(list(servo_pos[:4]) + [servo_pos[4] * GRIPPER_M_PER_RAD],
+                                           dof_indices=self.arm_dofs)
+
+    def measure(self):
+        pos = self.body.get_dof_positions().numpy()[0]
+        vel = self.body.get_dof_velocities().numpy()[0]
+        imu = self.imu.get_data()  # specific force (+g up at rest) and angular velocity in imu_link
+        gyro = imu['angular_velocity'].astype(float) + self.bias[0] + self.rng.normal(0, self.gyro_std, 3)
+        acc = imu['linear_acceleration'].astype(float) + self.bias[1] + self.rng.normal(0, self.acc_std, 3)
+        raw = [float(pos[i]) for i in self.wi]
+        if self.wheel_raw is None:
+            self.wheel_turns = raw
+        else:  # the servo counts every turn: add the step change, wrapped to (-pi, pi]
+            self.wheel_turns = [t + (r - p0 + math.pi) % (2 * math.pi) - math.pi
+                                for t, r, p0 in zip(self.wheel_turns, raw, self.wheel_raw)]
+        self.wheel_raw = raw
+        jv = [float(vel[i]) for i in self.ai]
+        return dict(wheel_pos=list(self.wheel_turns), wheel_vel=[float(vel[i]) for i in self.wi],
+                    joint_pos=self.servo_angles(pos), joint_vel=jv[:4] + [jv[4] / GRIPPER_M_PER_RAD],
+                    gyro=list(gyro), acc=list(acc))
+
+
+def find_robot():
+    """(articulation, IMU prim path) of the first articulation with the turtlebot joints, or None."""
+    from isaacsim.core.experimental.prims import Articulation
+    stage = omni.usd.get_context().get_stage()
+    if stage is None:
+        return None
+    for prim in stage.Traverse():
+        if prim.HasAPI(UsdPhysics.ArticulationRootAPI):
+            body = Articulation(str(prim.GetPath()))
+            if all(n in body.dof_names for n in WHEELS + ARM):
+                imu = next((p for p in Usd.PrimRange(prim) if p.GetTypeName() == 'IsaacImuSensor'), None)
+                if imu is None:
+                    carb.log_error(f'[turtlebot.vopencr] no IsaacImuSensor under {prim.GetPath()}: rebuild the asset')
+                    return None
+                return body, str(imu.GetPath())
+    return None
+
+
+class VirtualOpenCRExtension(omni.ext.IExt):
+    def on_startup(self, ext_id):
+        self.port = carb.settings.get_settings().get('/exts/turtlebot.vopencr/port') or '/tmp/vopencr'
+        self.board, self.plant, self.last_time, self.imu_bias = None, None, -1.0, None
+        # The stage is searched once per run (Play from Stop) and stage, not every physics step: a scene without the
+        # robot costs nothing after the first step.
+        self.run, self.searched, self.not_ready = 0, None, 0
+        self.timeline = omni.timeline.get_timeline_interface()
+        self.sub = omni.physx.get_physx_interface().subscribe_physics_step_events(self.on_step)
+        carb.log_info(f'[turtlebot.vopencr] waiting for Play, then powering the board on {self.port}')
+
+    def on_step(self, dt):
+        try:
+            now = self.timeline.get_current_time()
+            if now < self.last_time:  # Stop -> Play reset the stage: a new run
+                self.run += 1
+                self.plant = None
+            self.last_time = now
+            if self.plant is None:
+                key = (omni.usd.get_context().get_stage_id(), self.run)
+                if key != self.searched:
+                    self.attach(key)
+                return
+            wheels, servos, _ = self.board.targets()
+            self.plant.apply(wheels, servos)
+            self.board.set_state(**self.plant.measure())
+        except Exception as e:  # never break the physics loop
+            carb.log_error(f'[turtlebot.vopencr] {e}')
+            self.plant = None
+
+    def attach(self, key):
+        try:
+            found = find_robot()
+            plant = Plant(*found) if found is not None else None
+            if plant is not None:  # the chip's bias is fixed at power-on: draw it with the board, keep it across runs
+                self.imu_bias = self.imu_bias if self.board is not None else plant.draw_bias()
+                plant.bias = self.imu_bias
+            state = plant.measure() if plant is not None else None
+        except Exception:  # right after Play the physics view is not ready yet: try again next step (bounded)
+            self.not_ready += 1
+            if self.not_ready > 60:
+                self.searched, self.not_ready = key, 0
+            return
+        self.searched, self.not_ready = key, 0
+        if plant is None:  # no robot in this stage: nothing to do until the next run or stage
+            return
+        self.plant = plant
+        if self.board is None:
+            self.board = Board(self.port, state['joint_pos'])
+            print(f'[turtlebot.vopencr] board powered on: {self.port} (firmware boots in ~8 s)', flush=True)
+        self.board.set_state(**state)
+        self.board.resync()
+
+    def on_shutdown(self):
+        self.sub = None
+        if self.board is not None:
+            self.board.stop()
+            self.board = None

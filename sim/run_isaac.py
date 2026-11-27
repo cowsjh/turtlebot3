@@ -1,0 +1,45 @@
+"""Headless (or windowed) run: enable the turtlebot.vopencr and turtlebot.sensors extensions, open sim/scene.usda,
+Play at real time. The extensions do the rest (virtual OpenCR on /tmp/vopencr; /scan and /camera/* on ROS). In the
+GUI the same is: Window > Extensions > add the folder exts/, enable "TurtleBot virtual OpenCR" and "TurtleBot sensor
+drivers", open sim/scene.usda, Play. Start Isaac from a shell that sourced lyrical_env.bash (rclpy for the sensors).
+
+  source ~/waffle_mpx/src/tools/lyrical_env.bash
+  ~/IsaacSim_venv/bin/python sim/run_isaac.py [--headless]
+  ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=virtual   # second terminal, after the board boots
+"""
+import argparse
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+parser = argparse.ArgumentParser()
+parser.add_argument('--scene', type=Path, default=HERE / 'scene.usda')
+parser.add_argument('--headless', action='store_true')
+args = parser.parse_args()
+
+from isaacsim import SimulationApp  # noqa: E402
+app = SimulationApp({'headless': args.headless})
+import omni.kit.app  # noqa: E402
+import omni.timeline  # noqa: E402
+import omni.usd  # noqa: E402
+
+manager = omni.kit.app.get_app().get_extension_manager()
+manager.add_path(str(HERE.parent / 'exts'))
+for ext in ('turtlebot.vopencr', 'turtlebot.sensors'):
+    manager.set_extension_enabled_immediate(ext, True)
+try:
+    if not omni.usd.get_context().open_stage(str(args.scene)):
+        raise RuntimeError(f'cannot open {args.scene}')
+    from isaacsim.core.rendering_manager import RenderingManager
+    # Standalone Python steps by wall clock unless told: one app update = one scene frame (timeCodesPerSecond).
+    RenderingManager.set_dt(1.0 / omni.usd.get_context().get_stage().GetTimeCodesPerSecond())
+    timeline = omni.timeline.get_timeline_interface()
+    timeline.play()
+    t_wall = time.monotonic()
+    while app.is_running():
+        app.update()
+        ahead = timeline.get_current_time() - (time.monotonic() - t_wall)
+        if ahead > 0:  # the board runs on the wall clock like the real one: keep physics at real time
+            time.sleep(ahead)
+finally:
+    app.close()
