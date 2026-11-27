@@ -28,6 +28,7 @@ ros2_control                      ┌ 펌웨어 원본 (vendor/, 수정 없음) 
 | `…/payloads/base.usda`, `robot.usda` | 링크 계층, Isaac robot schema |
 | `…/payloads/geometries.usd`, `instances.usda`, `materials.usda` | 메시(instanceable), 외형 |
 | `…/payloads/sensors.usda` | 센서. URDF frame 이름 그대로의 Xform 아래에 둔다: `imu_link/imu`(IsaacImuSensor, 가상 OpenCR의 IMU 칩이 읽음), `base_scan/lidar`(RTX LiDAR, LDS-03 사양: 360°, 10 Hz, 400점, 0.05~12 m), `camera_{color,depth}_optical_frame/camera`(D435, 640×480, fx 615·385 px는 실측 전 대표값). 실물 기본 launch처럼 color·depth·aligned depth만 내고 IR(infra1/2)은 내지 않는다. aligned depth는 color 카메라에서, raw depth는 depth frame(왼쪽 IR 위치)에서 나온다. 잡음: IMU는 ICM-20648 데이터시트(펌웨어 DLPF 51/50 Hz 기준 백색 잡음, 전원 켤 때마다 bias), LiDAR는 RTX `rangeAccuracyM`(σ 약 10 mm), depth는 스테레오 오차 모델 σ = z²·0.08/(fx_IR·B) |
+| `…/payloads/poses.usda` | named pose(Isaac Robot Poser): `stow`(시작 자세와 같음), `opose`(관절 0). 손으로 만든 층이라 `build_robot.py`가 다시 빌드해도 보존한다. GUI에서 고칠 때는 이 층을 edit target으로 둔다. 진입점 `turtlebot.usda`에 저장한 내용은 다시 빌드할 때 사라진다 |
 | `…/payloads/Physics/physics.usda` | 엔진 공통(UsdPhysics): 관절, 질량, drive, physics material과 binding. 바퀴 drive 2 Nm·s/rad·3 Nm, caster 0.1/0.08, 바퀴 0.9/0.8 |
 | `…/payloads/Physics/physx.usda` | physics.usda + PhysX 전용: 바퀴 `maxJointVelocity` 462 deg/s(77 rpm), armature, 마찰 조합(caster `min`, 바퀴 `max`) |
 | `…/payloads/Physics/mujoco.usda` | physics.usda + MuJoCo 전용(importer 생성 그대로) |
@@ -60,7 +61,7 @@ ros2_control                      ┌ 펌웨어 원본 (vendor/, 수정 없음) 
 | OpenCR USB 시리얼(`/dev/ttyACM0`) | PTY `/tmp/vopencr`(Kit 설정 `exts."turtlebot.vopencr".port`). DYNAMIXEL Protocol 2.0, OpenCR ID 200, 펌웨어 `V221004R1`의 control table 그대로 |
 | LDS-03 + `coin_d4_driver` | `/scan`(`LaserScan`, SensorDataQoS) |
 | D435 + `realsense2_camera`(align_depth on, infra off) | `/camera/color/image_raw`, `/camera/depth/image_rect_raw`, `/camera/aligned_depth_to_color/image_raw`, 각 `camera_info` |
-| TF | frame 이름은 `model/turtlebot.urdf`와 같다. TF는 SBC 쪽 `robot_state_publisher`가 낸다 |
+| TF | frame 이름은 `model/turtlebot.urdf`와 같다. 로봇 몸체 TF는 SBC 쪽 `robot_state_publisher`가 낸다. 카메라 내부 frame(`camera_link` → `camera_{color,depth}_frame` → `_optical_frame`)은 실물에서 `realsense2_camera`가 내듯 `turtlebot.sensors`가 `/tf_static`으로 낸다 |
 | 시간 | 모든 stamp가 wall clock. SBC 쪽은 `use_sim_time` 없이 실물처럼 돈다 |
 
 ## 빌드

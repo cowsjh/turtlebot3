@@ -7,6 +7,7 @@ Layout (scenes reference turtlebot/turtlebot.usda; Physics variant physx by defa
   turtlebot.usda                    entry: base + variantSet Physics (none / physics / physx / mujoco)
   payloads/base.usda, robot.usda    hierarchy, robot schema
   payloads/sensors.usda             sensor frames + IMU, LiDAR (LDS-03), D435 color/depth cameras
+  payloads/poses.usda               named poses (Isaac Robot Poser), hand-authored: kept across rebuilds
   payloads/geometries.usd, instances.usda, materials.usda   meshes and looks
   payloads/Physics/physics.usda     engine-neutral: joints, masses, drives, physics materials + bindings
   payloads/Physics/physx.usda       physics.usda + PhysX-only attributes
@@ -130,8 +131,15 @@ def write_sensors(path):
         lidar.CreateAttribute(name, getattr(Sdf.ValueTypeNames, kind)).Set(value)
     lidar.CreateAttribute('ros:topics', Sdf.ValueTypeNames.StringArray).Set(LIDAR_TOPICS)  # turtlebot.sensors
     w, h = CAMERA_SIZE
+    # The D435's static TF (camera_link -> <stream>_frame -> <stream>_optical_frame), which realsense2_camera publishes
+    # on the robot and turtlebot.sensors publishes here: the intermediate frames, and the chain on each camera prim
+    camera_link = frame('camera_link').name
+    for name in CAMERAS:
+        frame(name.replace('_optical_frame', '_frame'))
     for name, (fx, outputs, extra) in CAMERAS.items():
         cam = UsdGeom.Camera.Define(st, frame(name).AppendChild('camera'))
+        cam.GetPrim().CreateAttribute('ros:tf_frames', Sdf.ValueTypeNames.StringArray).Set(
+            [camera_link, name.replace('_optical_frame', '_frame'), name])
         cam.AddRotateXOp().Set(180.0)  # USD camera looks down -Z with +Y up; ROS optical frame is +Z forward, +Y down
         aperture = 20.955  # mm; any value works, focal length follows from fx
         cam.CreateHorizontalApertureAttr(aperture)
@@ -157,14 +165,21 @@ try:
             joint_target_type={'wheel_.*': 'velocity', 'joint[1-4]': 'position', 'gripper_left_joint': 'position'},
             override_joint_stiffness={'wheel_.*': 0., 'joint[1-4]': 20., 'gripper_left_joint': 150.},
             override_joint_damping={'wheel_.*': 1., 'joint[1-4]': 1., 'gripper_left_joint': 5.})).import_urdf())
+        poses = OUT / 'payloads' / 'poses.usda'  # hand-authored named poses: kept across rebuilds
+        kept = poses.read_text() if poses.exists() else None
         shutil.rmtree(OUT, ignore_errors=True)
         shutil.copytree(entry.parent, OUT, ignore=shutil.ignore_patterns('.asset-transformer*'))
         (OUT / entry.name).rename(OUT / 'turtlebot.usda')
+        if kept is not None:
+            poses.write_text(kept)
 
     st = Usd.Stage.Open(str(OUT / 'turtlebot.usda'))
     st.GetPrimAtPath(ROOT).GetVariantSets().GetVariantSet('Physics').SetVariantSelection('physx')
     st.GetRootLayer().documentation = ('turtlebot robot asset, built by sim/build_robot.py. Physics variant: physx by '
-                                       'default. Robot physics values: payloads/Physics/physics.usda and physx.usda.')
+                                       'default. Robot physics values: payloads/Physics/physics.usda and physx.usda. '
+                                       'Named poses: payloads/poses.usda (kept across rebuilds).')
+    if (OUT / 'payloads' / 'poses.usda').exists():
+        st.GetRootLayer().subLayerPaths.append('./payloads/poses.usda')
     st.GetRootLayer().Save()
     base = Sdf.Layer.FindOrOpen(str(OUT / 'payloads' / 'base.usda'))
     base.documentation = 'turtlebot geometry hierarchy (asset transformer output)'  # drops the temp path it records

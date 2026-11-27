@@ -12,6 +12,9 @@ Prim attributes:
   string[] ros:frame_ids  cameras only, optional: frame_id per topic (default: the parent Xform name)
   float    ros:baseline_m cameras only, optional: right stereo camera, camera_info P Tx = -fx * baseline
   float    noise:depth_k_per_m  optional depth noise, sigma(z) = k * z^2
+  string[] ros:tf_frames  optional TF chain to publish on /tf_static, as the camera driver does (e.g. camera_link,
+                          camera_color_frame, camera_color_optical_frame); each frame is a sibling Xform of the
+                          camera prim's parent
 LiDAR range noise is the prim's own omni:sensor:Core:rangeAccuracyM (applied by RTX).
 frame_id is the parent Xform name (the URDF frame) unless ros:frame_ids says otherwise.
 """
@@ -163,6 +166,7 @@ class Lidar:
 class SensorDriversExtension(omni.ext.IExt):
     def on_startup(self, ext_id):
         self.node, self.drivers, self.searched, self.run, self.last_time = None, [], None, 0, -1.0
+        self.tf = None
         try:
             import rclpy
             import rclpy.signals
@@ -216,6 +220,34 @@ class SensorDriversExtension(omni.ext.IExt):
             else:
                 continue
             print(f'[turtlebot.sensors] {prim.GetPath()} -> {list(prim.GetAttribute("ros:topics").Get())}', flush=True)
+        self.publish_static_tf(stage)
+
+    def publish_static_tf(self, stage):
+        """The camera driver's own frames (realsense2_camera publish_tf), from the frame Xforms in the asset."""
+        from geometry_msgs.msg import TransformStamped
+        from tf2_ros import StaticTransformBroadcaster
+        pairs = {}
+        for prim in Usd.PrimRange(stage.GetPseudoRoot()) if stage else []:
+            if prim.HasAttribute('ros:tf_frames'):
+                chain, body = prim.GetAttribute('ros:tf_frames').Get(), prim.GetParent().GetParent()
+                pairs.update({(a, b): body for a, b in zip(chain, chain[1:])})
+        if not pairs:
+            return
+        stamp, msgs = self.node.get_clock().now().to_msg(), []
+        for (parent, child), body in pairs.items():
+            local = lambda name: UsdGeom.Xformable(body.GetChild(name)).GetLocalTransformation()  # noqa: E731
+            rel = local(child) * local(parent).GetInverse()  # child pose in parent (row-vector matrices)
+            t, q = rel.ExtractTranslation(), rel.ExtractRotationQuat()
+            msg = TransformStamped()
+            msg.header.stamp, msg.header.frame_id, msg.child_frame_id = stamp, parent, child
+            msg.transform.translation.x, msg.transform.translation.y, msg.transform.translation.z = t
+            msg.transform.rotation.w = q.GetReal()
+            msg.transform.rotation.x, msg.transform.rotation.y, msg.transform.rotation.z = q.GetImaginary()
+            msgs.append(msg)
+        if self.tf is None:
+            self.tf = StaticTransformBroadcaster(self.node)
+        self.tf.sendTransform(msgs)
+        print(f'[turtlebot.sensors] /tf_static: {sorted(c for _, c in pairs)}', flush=True)
 
     def detach(self):
         for d in self.drivers:
