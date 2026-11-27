@@ -2,7 +2,7 @@
 
 TurtleBot3 Waffle Pi + OpenMANIPULATOR-X 로봇을 하드웨어 경계에서 시뮬레이션하는 셋업이다. 원칙은 세 가지다.
 
-- **SBC는 그대로 돈다.** ROS 쪽 bringup은 mpx 레포의 `robot.launch.py mode:=virtual`이다. 실물(`mode:=hardware`)과 같은 URDF, `turtlebot3_manipulation_hardware` 플러그인, 컨트롤러를 쓰고, 포트(`/tmp/vopencr`)와 LiDAR·D435 드라이버를 띄우지 않는 것만 다르다.
+- **SBC는 그대로 돈다.** 가상 봇은 실물과 같은 인터페이스를 낸다(OpenCR USB 시리얼 자리에 PTY `/tmp/vopencr`, LiDAR·D435 드라이버 자리에 같은 ROS topic). 그 위의 ROS 스택(예: `turtlebot3_manipulation_hardware` 플러그인과 컨트롤러)은 실물용 그대로 붙고, 포트 이름과 센서 드라이버를 띄우지 않는 것만 다르다.
 - **시뮬은 OpenCR(펌웨어 + 보드 하드웨어)과 물리를 대신한다.**
 - **펌웨어는 다시 쓰지 않는다.** 실물에 올라가는 C++ 펌웨어(`turtlebot3_manipulation.ino` + `turtlebot3_ros2` + Dynamixel2Arduino + IMU 라이브러리)를 수정 없이 호스트에서 컴파일한다. 하드웨어에 닿는 부분(Arduino core, USB, DYNAMIXEL 버스, IMU 칩의 SPI)만 바꾸고, 그 끝을 Isaac API에 연결한다.
 
@@ -22,7 +22,7 @@ ros2_control                      ┌ 펌웨어 원본 (vendor/, 수정 없음) 
 | 경로 | 내용 |
 |---|---|
 | `model/turtlebot.urdf`, `model/meshes/` | 로봇 URDF(xacro 펼친 것)와 메시. 메시 경로는 URDF 기준 상대 경로 |
-| `model/turtlebot.srdf` | 이 로봇의 MoveIt SRDF(기준 파일): group `arm`·`gripper`, 상태 `stow`(시뮬 시작 자세와 같음)·`open`·`close`, D435 마운트를 포함한 충돌 무시 쌍. `move_group.launch.py srdf:=`로 쓴다. Setup Assistant로 다시 만들 때는 mpx `turtlebot3_manipulation_moveit_config`에서 생성해 이 파일로 옮긴다 |
+| `model/turtlebot.srdf` | 이 로봇의 MoveIt SRDF(기준 파일): group `arm`·`gripper`, 상태 `stow`(시뮬 시작 자세와 같음)·`open`·`close`, D435 마운트를 포함한 충돌 무시 쌍. MoveIt `move_group`에 이 파일을 SRDF로 넘긴다. MoveIt Setup Assistant는 ROS 패키지만 열므로, 다시 만들 때는 MoveIt config 패키지에서 생성해 이 파일로 옮긴다 |
 | `sim/turtlebot/` | **로봇 자산.** Isaac URDF importer + asset transformer 표준 레이아웃. 장면은 진입점 `turtlebot/turtlebot.usda`만 참조하면 로봇 물리가 따라간다 |
 | `…/turtlebot.usda` | 진입점: `payloads/base.usda` 참조 + variantSet `Physics`(none / physics / physx / mujoco, 기본 physx) |
 | `…/payloads/base.usda`, `robot.usda` | 링크 계층, Isaac robot schema |
@@ -45,9 +45,23 @@ ros2_control                      ┌ 펌웨어 원본 (vendor/, 수정 없음) 
 
 ## 필요한 것
 
-- ROS 2 Lyrical + 로봇 ROS 패키지 워크스페이스(`~/waffle_mpx`, [원본 레포](https://github.com/SpartaPA/waffle-mpx-lyrical)). 이 레포는 거기 있는 `turtlebot3_manipulation_description`·`_bringup`·`_hardware`·`dynamixel_sdk`를 쓴다.
-- g++(C++17)로 가상 보드를 빌드한다. Isaac Sim Python 환경은 Isaac에서 돌릴 때만 필요하다.
-- 대용량 파일(`*.usda`, `*.stl`)은 Git LFS. clone 후 `git lfs pull`.
+이 레포는 다른 레포에 의존하지 않는다.
+
+- Isaac Sim 6.2 Python 환경(아래 예시는 `~/IsaacSim_venv`).
+- ROS 2 Lyrical 기본 설치(`/opt/ros/lyrical`): `turtlebot.sensors`가 `rclpy`와 `sensor_msgs`를 쓴다. Isaac Python과 같은 3.12라 그대로 import된다.
+- g++(C++17): 가상 보드 빌드.
+- 계약 테스트만: DynamixelSDK Python(`pip install dynamixel-sdk`, 또는 ROS `dynamixel_sdk` 패키지).
+- 대용량 파일(`*.usda`, `*.usd`, `*.stl`, `*.exr`, `*.png`)은 Git LFS. clone 후 `git lfs pull`.
+
+## 인터페이스 (SBC 쪽이 붙는 곳)
+
+| 실물 | 가상 봇 |
+|---|---|
+| OpenCR USB 시리얼(`/dev/ttyACM0`) | PTY `/tmp/vopencr`(Kit 설정 `exts."turtlebot.vopencr".port`). DYNAMIXEL Protocol 2.0, OpenCR ID 200, 펌웨어 `V221004R1`의 control table 그대로 |
+| LDS-03 + `coin_d4_driver` | `/scan`(`LaserScan`, SensorDataQoS) |
+| D435 + `realsense2_camera`(align_depth on, infra off) | `/camera/color/image_raw`, `/camera/depth/image_rect_raw`, `/camera/aligned_depth_to_color/image_raw`, 각 `camera_info` |
+| TF | frame 이름은 `model/turtlebot.urdf`와 같다. TF는 SBC 쪽 `robot_state_publisher`가 낸다 |
+| 시간 | 모든 stamp가 wall clock. SBC 쪽은 `use_sim_time` 없이 실물처럼 돈다 |
 
 ## 빌드
 
@@ -57,46 +71,28 @@ exts/turtlebot.vopencr/native/build.sh
 
 ## 실행
 
-터미널마다 먼저 아래를 실행한다.
-
-```bash
-source ~/waffle_mpx/src/tools/lyrical_env.bash
-```
-
 ### Isaac Sim 위에서
 
-Isaac도 위 환경을 source한 터미널에서 띄운다(`turtlebot.sensors`가 Lyrical `rclpy`를 쓴다).
+Isaac은 ROS 2 Lyrical을 source한 터미널에서 띄운다(`turtlebot.sensors`가 `rclpy`를 쓴다).
+
+```bash
+source /opt/ros/lyrical/setup.bash
+```
 
 ```bash
 ~/IsaacSim_venv/bin/python sim/run_isaac.py
 ```
 
-GUI에서는 Window > Extensions에서 `exts/` 폴더를 추가하고 "TurtleBot virtual OpenCR"과 "TurtleBot sensor drivers"를 켠 뒤, `sim/scene.usda`를 열어 Play한다. 첫 physics step에서 보드 전원이 켜지고(서보는 지금 관절 각도에서 시작), 펌웨어가 약 8초 동안 부팅한다(IMU 보정 2.56 s × 3). 로그에 `board powered on`이 보이면 SBC를 띄운다.
-
-```bash
-ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=virtual
-```
+GUI에서는 Window > Extensions에서 `exts/` 폴더를 추가하고 "TurtleBot virtual OpenCR"과 "TurtleBot sensor drivers"를 켠 뒤, `sim/scene.usda`를 열어 Play한다. 첫 physics step에서 보드 전원이 켜지고(서보는 지금 관절 각도에서 시작), 펌웨어가 약 8초 동안 부팅한다(IMU 보정 2.56 s × 3). 로그에 `board powered on`이 보이면 SBC 쪽 ROS 스택을 `/tmp/vopencr`에 붙여 띄운다(위 "인터페이스" 표).
 
 센서 topic: `/scan`(10 Hz, frame `base_scan`, 0~2π 400 bin, 점 없음 = 0), `/camera/color/image_raw`(`rgb8`), `/camera/depth/image_rect_raw`·`/camera/aligned_depth_to_color/image_raw`(`16UC1` mm), 각 `camera_info`(30 Hz). 카메라는 구독자가 있을 때만 렌더링한다(render product 하나가 약 10 fps를 쓴다). IMU는 가상 OpenCR을 거쳐 `/imu`로 나온다(실물과 같은 경로). 센서를 바꾸거나 추가할 때는 `sim/build_robot.py`의 `LIDAR`·`CAMERAS` 표를 고치고 asset을 다시 빌드한다.
 
 Stop해도 보드는 켜진 채로 남는다(실물처럼). 다시 Play하면 서보가 초기화된 자세로 다시 맞춰진다. 펌웨어를 다시 부팅하려면 Isaac을 다시 켠다.
 
-MoveIt은 이 레포의 SRDF로 띄운다.
-
-```bash
-ros2 launch turtlebot3_manipulation_moveit_config move_group.launch.py srdf:=$PWD/model/turtlebot.srdf
-```
-
 ### 물리 없이 (서보가 setpoint를 바로 따라감)
 
 ```bash
 (cd exts/turtlebot.vopencr && python3 -m turtlebot.vopencr.native --port /tmp/vopencr)
-```
-
-### 실물 로봇 (같은 launch 파일, mode만 다름)
-
-```bash
-ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=hardware
 ```
 
 ### 실물 OpenCR 펌웨어
@@ -107,12 +103,10 @@ ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=hardware
 firmware/flash.sh /dev/ttyACM0
 ```
 
-ROS 실행·종료 때 울리는 멜로디는 mpx의 hardware 플러그인에서 `play_sound` 호출을 지워 껐다.
-
 ### 계약 테스트
 
 ```bash
-source ~/waffle_mpx/install/setup.bash && python3 exts/turtlebot.vopencr/tests/test_contract.py
+python3 exts/turtlebot.vopencr/tests/test_contract.py
 ```
 
 ## HAL이 대신하는 것

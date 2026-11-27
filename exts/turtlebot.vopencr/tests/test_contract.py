@@ -2,7 +2,7 @@
 i.e. the unmodified turtlebot3_manipulation firmware on the host HAL, servos in kinematic mode (no simulator).
 
   native/build.sh
-  source ~/waffle_mpx/install/setup.bash   # provides the dynamixel_sdk Python package
+  pip install dynamixel-sdk   # or any ROS dynamixel_sdk package on PYTHONPATH
   python3 tests/test_contract.py
 """
 import math

@@ -1,7 +1,7 @@
 """Kit extension: the USB sensor drivers of the SBC (coin_d4_driver for the LDS-03, realsense2_camera for the D435).
 
 On Play it finds the prims with a ros:topics attribute (robot asset payloads/sensors.usda) and publishes them every
-render update with the Lyrical rclpy of the shell that started Isaac (source lyrical_env.bash first). Stamps are wall
+render update with the Lyrical rclpy of the shell that started Isaac (source /opt/ros/lyrical/setup.bash first). Stamps are wall
 clock, as the real drivers stamp, so the SBC runs without use_sim_time, like on the robot.
 
 Prim attributes:
@@ -169,7 +169,7 @@ class SensorDriversExtension(omni.ext.IExt):
             from rclpy.qos import qos_profile_sensor_data
             from sensor_msgs.msg import CameraInfo, Image, LaserScan
         except ImportError as e:
-            carb.log_error(f'[turtlebot.sensors] no rclpy ({e}): start Isaac from a shell that sourced lyrical_env.bash')
+            carb.log_error(f'[turtlebot.sensors] no rclpy ({e}): start Isaac from a shell that sourced /opt/ros/lyrical/setup.bash')
             return
         if not rclpy.ok():  # Kit owns SIGINT/SIGTERM: rclpy must not shut its context down under the app
             rclpy.init(signal_handler_options=rclpy.signals.SignalHandlerOptions.NO)

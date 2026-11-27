@@ -1,11 +1,11 @@
 """Headless (or windowed) run: enable the turtlebot.vopencr and turtlebot.sensors extensions, open sim/scene.usda,
 Play at real time. The extensions do the rest (virtual OpenCR on /tmp/vopencr; /scan and /camera/* on ROS). In the
 GUI the same is: Window > Extensions > add the folder exts/, enable "TurtleBot virtual OpenCR" and "TurtleBot sensor
-drivers", open sim/scene.usda, Play. Start Isaac from a shell that sourced lyrical_env.bash (rclpy for the sensors).
+drivers", open sim/scene.usda, Play. Start Isaac from a shell that sourced ROS 2 Lyrical (rclpy for the sensors).
 
-  source ~/waffle_mpx/src/tools/lyrical_env.bash
+  source /opt/ros/lyrical/setup.bash
   ~/IsaacSim_venv/bin/python sim/run_isaac.py [--headless]
-  ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=virtual   # second terminal, after the board boots
+  # then, after the board boots, the SBC-side ROS stack on /tmp/vopencr (README: interface table)
 """
 import argparse
 import time
