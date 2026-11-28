@@ -4,7 +4,7 @@ Power on at the first physics step after Play (the servos start where the joints
 servo setpoints (firmware + XM430 profiles in libvopencr.so) -> joint drive targets, joint state -> servos,
 the asset's IsaacImuSensor -> the ICM-20648 chip.
 Stop leaves the board powered like the real one; the next Play re-syncs the servos to the reset pose.
-The SBC side: ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=virtual (port: the setting
+The SBC side: ros2 launch turtlebot_bringup robot.launch.py mode:=virtual (port: the setting
 exts."turtlebot.vopencr".port, default /tmp/vopencr = the launch default for mode:=virtual).
 """
 import math

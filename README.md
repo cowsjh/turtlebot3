@@ -9,7 +9,7 @@ flowchart LR
         PHYS <-->|"서보 setpoint / 관절 상태 · IMU"| OPENCR
     end
     subgraph SBC["SBC (실물과 같음)"]
-        HW["ros2_control<br/>turtlebot3_manipulation_hardware"]
+        HW["ros2_control<br/>turtlebot_hardware"]
     end
     subgraph ROS["ROS 2 topic"]
         T1["/cmd_vel · /odom · /imu<br/>/joint_states · arm/gripper controller"]
@@ -28,6 +28,24 @@ git lfs pull
 
 ```bash
 exts/turtlebot.vopencr/native/build.sh
+```
+
+ROS 2 패키지 (`ros2_ws/src/`). 그 밖의 의존성은 모두 `/opt/ros/lyrical` apt 패키지다.
+
+| 패키지 | 내용 |
+| --- | --- |
+| `turtlebot_description` | `model/turtlebot.urdf`·`model/meshes`(Isaac asset과 공유) + ros2_control xacro |
+| `turtlebot_hardware` | OpenCR(ID 200) control table을 읽고 쓰는 ros2_control plugin (실물·가상 공통) |
+| `turtlebot_bringup` | `robot.launch.py`(controller·LiDAR·D435), `move_group.launch.py`(MoveIt), `config/` |
+
+의존성과 빌드:
+
+```bash
+sudo apt install ros-lyrical-dynamixel-sdk ros-lyrical-coin-d4-driver
+```
+
+```bash
+(cd ros2_ws && source /opt/ros/lyrical/setup.bash && colcon build)
 ```
 
 ## Isaac Sim 실행
@@ -55,7 +73,37 @@ headless로 실행:
 ## SBC 쪽 ROS 스택
 
 ```bash
-ros2 launch turtlebot3_manipulation_bringup robot.launch.py mode:=virtual
+source ros2_ws/install/setup.bash
+```
+
+| `mode:=` | OpenCR | LiDAR·D435 |
+| --- | --- | --- |
+| `virtual` | Isaac 가상 보드 `/tmp/vopencr` | Isaac `turtlebot.sensors` |
+| `hardware` (기본) | 실물 `/dev/ttyACM0` (`opencr_port:=`) | `coin_d4_driver` (`lidar_port:=`, 기본 `/dev/ttyUSB0`), `realsense2_camera` |
+| `mock` | 없음 (mock_components, IMU 없음) | 없음 |
+
+Isaac 가상 봇:
+
+```bash
+ros2 launch turtlebot_bringup robot.launch.py mode:=virtual
+```
+
+실물 로봇 (`stereo:=true`: D435 infra 1·2 켜고 emitter 끔):
+
+```bash
+ros2 launch turtlebot_bringup robot.launch.py
+```
+
+하드웨어 없이 ROS 스택만:
+
+```bash
+ros2 launch turtlebot_bringup robot.launch.py mode:=mock
+```
+
+MoveIt (선택):
+
+```bash
+ros2 launch turtlebot_bringup move_group.launch.py
 ```
 
 ## 확인
@@ -94,7 +142,7 @@ IMU (정지 시 z ≈ 9.8):
 ros2 topic echo /imu --once
 ```
 
-카메라 TF:
+카메라 TF (`virtual`·`mock`은 전부 URDF의 nominal 값, `hardware`는 `camera_link` 아래를 realsense2_camera가 공장 보정값으로 publish한다):
 
 ```bash
 ros2 topic echo /tf_static --once
@@ -108,6 +156,18 @@ ros2 topic pub -r 10 /cmd_vel geometry_msgs/msg/TwistStamped "{twist: {linear: {
 
 ```bash
 ros2 topic echo /odom --field twist.twist.linear.x
+```
+
+팔 (2초 동안 이동):
+
+```bash
+ros2 action send_goal /arm_controller/follow_joint_trajectory control_msgs/action/FollowJointTrajectory "{trajectory: {joint_names: [joint1, joint2, joint3, joint4], points: [{positions: [0.5, -1.0, 0.8, 0.3], time_from_start: {sec: 2}}]}}"
+```
+
+그리퍼 (m, 0.015 = 열림):
+
+```bash
+ros2 action send_goal /gripper_controller/follow_joint_trajectory control_msgs/action/FollowJointTrajectory "{trajectory: {joint_names: [gripper_left_joint], points: [{positions: [0.015], time_from_start: {sec: 1}}]}}"
 ```
 
 ## 그 밖의 실행
@@ -124,10 +184,16 @@ ros2 topic echo /odom --field twist.twist.linear.x
 python3 exts/turtlebot.vopencr/tests/test_contract.py
 ```
 
-로봇 asset 다시 빌드 (URDF·물리값·센서 변경 후):
+`model/turtlebot.urdf`·`model/turtlebot.srdf`를 고친 뒤에는 두 쪽을 다시 빌드한다. Isaac asset (물리값·센서 변경 때도):
 
 ```bash
 ~/IsaacSim_venv/bin/python sim/build_robot.py
+```
+
+ROS 패키지:
+
+```bash
+(cd ros2_ws && source /opt/ros/lyrical/setup.bash && colcon build)
 ```
 
 실물 OpenCR 펌웨어 업로드:
