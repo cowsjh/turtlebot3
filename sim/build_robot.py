@@ -229,6 +229,8 @@ try:
     st.GetRootLayer().Save()
 
     st = Usd.Stage.Open(str(OUT / 'payloads' / 'Physics' / 'physx.usda'))
+    # Arm against body, LiDAR, camera: explicit, so it does not hang on the schema default
+    PhysxSchema.PhysxArticulationAPI.Apply(st.OverridePrim(f'{ROOT}/Geometry/base_footprint')).CreateEnabledSelfCollisionsAttr(True)
     for j in ('wheel_left_joint', 'wheel_right_joint'):
         px = PhysxSchema.PhysxJointAPI.Apply(st.OverridePrim(f'{ROOT}/Physics/{j}'))
         px.CreateMaxJointVelocityAttr(WHEEL_MAX_VEL)
