@@ -6,7 +6,7 @@ layout), then write the robot's physics values into their layers. Run it after c
 Layout (scenes reference turtlebot/turtlebot.usda; Physics variant physx by default):
   turtlebot.usda                    entry: base + variantSet Physics (none / physics / physx / mujoco)
   payloads/base.usda, robot.usda    hierarchy, robot schema
-  payloads/sensors.usda             sensor frames + IMU, LiDAR (LDS-03), D435 color/depth cameras
+  payloads/sensors.usda             sensor frames + IMU, LiDAR (LDS-03), D435 camera (color + aligned depth)
   payloads/poses.usda               named poses (Isaac Robot Poser), hand-authored: kept across rebuilds
   payloads/geometries.usd, instances.usda, materials.usda   meshes and looks
   payloads/Physics/physics.usda     engine-neutral: joints, masses, drives, physics materials + bindings
@@ -78,14 +78,16 @@ LIDAR_TOPICS = ['/scan']  # range noise: rangeAccuracyM above (RTX applies it, m
 # error of the IR pair (also for the aligned depth, a reprojection of the same measurement); 0.08 px is a typical
 # RealSense subpixel RMS, fx_IR = 385 px, baseline 50 mm. Holes and IR texture effects are not modelled.
 DEPTH_NOISE = {'noise:depth_k_per_m': ('Float', 0.08 / (385.0 * 0.05))}
-# frame: (fx = fy in px at 640x480, [(topic, encoding, frame_id or None = this frame)], extra attributes): the topics
-# realsense2_camera publishes in robot.launch.py's default (align_depth on, infra off). The aligned depth comes from the
-# color camera (realsense2_camera's align result), the raw depth from the depth frame (= the left IR imager's pose,
-# where the D435 computes it). Add camera_infra1/2_optical_frame entries (mono8, infra2 with 'ros:baseline_m') for
-# stereo cuVSLAM.
+# frame: (fx = fy in px at 640x480, [(topic, encoding, frame_id or None = this frame)], extra attributes). One camera
+# prim per D435: the color stream and the depth aligned to it (realsense2_camera's align_depth result) come from the
+# same render product. The raw depth (/camera/depth/image_rect_raw) is left out: it would need a second render product
+# at the depth frame, and nothing subscribes to it. Add camera_infra1/2_optical_frame entries (mono8, infra2 with
+# 'ros:baseline_m') for stereo cuVSLAM.
 CAMERAS = {'camera_color_optical_frame': (615.0, [('/camera/color/image_raw', 'rgb8', None),
-                                                  ('/camera/aligned_depth_to_color/image_raw', '16UC1', None)], DEPTH_NOISE),
-           'camera_depth_optical_frame': (385.0, [('/camera/depth/image_rect_raw', '16UC1', None)], DEPTH_NOISE)}
+                                                  ('/camera/aligned_depth_to_color/image_raw', '16UC1', None)], DEPTH_NOISE)}
+CAMERA_PRIM = 'd435'  # the camera prim's name under its frame (what the viewport's camera list shows)
+# Frames the driver publishes on /tf_static without a stream here, so the TF tree matches the robot's
+TF_ONLY_FRAMES = ['camera_depth_optical_frame']
 CAMERA_SIZE, CAMERA_RATE, CAMERA_CLIP = (640, 480), 30.0, (0.1, 10.0)
 # ICM-20648 as the firmware configures it (gyro DLPF 51 Hz, accel 50 Hz): white noise = datasheet noise density x
 # sqrt(bandwidth) (0.015 dps/sqrt(Hz), 230 ug/sqrt(Hz)); bias = datasheet initial tolerance (+-5 dps, +-25 mg) taken
@@ -147,10 +149,13 @@ def write_sensors(path):
     # The D435's static TF (camera_link -> <stream>_frame -> <stream>_optical_frame), which realsense2_camera publishes
     # on the robot and turtlebot.sensors publishes here: the intermediate frames, and the chain on each camera prim
     camera_link = frame('camera_link').name
-    for name in CAMERAS:
+    for name in [*CAMERAS, *TF_ONLY_FRAMES]:
         frame(name.replace('_optical_frame', '_frame'))
+    for name in TF_ONLY_FRAMES:  # the chain sits on the frame Xform itself
+        st.GetPrimAtPath(frame(name)).CreateAttribute('ros:tf_frames', Sdf.ValueTypeNames.StringArray).Set(
+            [camera_link, name.replace('_optical_frame', '_frame'), name])
     for name, (fx, outputs, extra) in CAMERAS.items():
-        cam = UsdGeom.Camera.Define(st, frame(name).AppendChild('camera'))
+        cam = UsdGeom.Camera.Define(st, frame(name).AppendChild(CAMERA_PRIM))
         cam.GetPrim().CreateAttribute('ros:tf_frames', Sdf.ValueTypeNames.StringArray).Set(
             [camera_link, name.replace('_optical_frame', '_frame'), name])
         cam.AddRotateXOp().Set(180.0)  # USD camera looks down -Z with +Y up; ROS optical frame is +Z forward, +Y down

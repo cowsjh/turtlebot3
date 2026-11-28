@@ -13,8 +13,9 @@ Prim attributes:
   float    ros:baseline_m cameras only, optional: right stereo camera, camera_info P Tx = -fx * baseline
   float    noise:depth_k_per_m  optional depth noise, sigma(z) = k * z^2
   string[] ros:tf_frames  optional TF chain to publish on /tf_static, as the camera driver does (e.g. camera_link,
-                          camera_color_frame, camera_color_optical_frame); each frame is a sibling Xform of the
-                          camera prim's parent
+                          camera_color_frame, camera_color_optical_frame); each frame is an Xform under the body
+                          the prim sits in. Also read on plain frame Xforms (frames with no stream, e.g. the depth
+                          frames)
 LiDAR range noise is the prim's own omni:sensor:Core:rangeAccuracyM (applied by RTX).
 frame_id is the parent Xform name (the URDF frame) unless ros:frame_ids says otherwise.
 """
@@ -229,7 +230,9 @@ class SensorDriversExtension(omni.ext.IExt):
         pairs = {}
         for prim in Usd.PrimRange(stage.GetPseudoRoot()) if stage else []:
             if prim.HasAttribute('ros:tf_frames'):
-                chain, body = prim.GetAttribute('ros:tf_frames').Get(), prim.GetParent().GetParent()
+                chain, body = prim.GetAttribute('ros:tf_frames').Get(), prim.GetParent()
+                while body and not body.GetChild(chain[0]):  # the body holding the frame Xforms
+                    body = body.GetParent()
                 pairs.update({(a, b): body for a, b in zip(chain, chain[1:])})
         if not pairs:
             return
