@@ -37,12 +37,17 @@ WHEEL_ARMATURE = 0.016
 ARM_STIFFNESS = 18.9      # Nm/rad
 ARM_DAMPING = 0.85        # Nm.s/rad = 4.1 Nm / 4.82 rad/s
 ARM_MAX_FORCE = 4.1       # Nm
+# Reflected rotor inertia: the W210 (wheels) and W350 (arm) share the motor, so the armature scales with gear ratio^2
+# (212.6:1 vs 353.5:1, e-Manual). ponytail: WHEEL_ARMATURE itself is unsourced; replace both once one is measured.
+# Gripper left out: through the 0.015 m/rad rack it would be ~200 kg of finger mass, and its damping is already tuned.
+ARM_ARMATURE = WHEEL_ARMATURE * (353.5 / 212.6) ** 2  # ~0.044 kg.m^2
 # Gripper (XM430-W350 on the rack, 0.015 m per rad; the plugin writes Goal Current 80 = 0.215 A, current-based position
-# mode set in the servo's EEPROM). Force cap = 0.215 A * 1.78 Nm/A (4.1 Nm / 2.3 A stall) / 0.015 m; stiffness and
-# damping are the arm's values through r^2. ponytail: assumes the same P scaling in current mode; measure squeeze force.
+# mode set in the servo's EEPROM). Force cap = 0.215 A * 73.5 N/A per finger, from a grip test on another XM430-W350
+# gripper (2026-10-28); the datasheet route (1.78 Nm/A / 0.015 m) gave 25.6 N. Stiffness and damping are the arm's
+# values through r^2. ponytail: different linkage (crank-slide, not this rack); weigh the squeeze force and replace.
 GRIPPER_STIFFNESS = ARM_STIFFNESS / 0.015 ** 2   # N/m, ~84 kN/m: closes force-limited, like the real one
 GRIPPER_DAMPING = ARM_DAMPING / 0.015 ** 2 / 10  # N.s/m; /10 keeps the no-load closing speed (~70 mm/s)
-GRIPPER_MAX_FORCE = 80 * 0.00269 * (4.1 / 2.3) / 0.015  # N, ~25.6
+GRIPPER_MAX_FORCE = 80 * 0.00269 * 73.5  # N, ~15.8
 # Start pose (stow, set by eye in the Physics Inspector 2026-11-27): joint state and drive target, so the arm starts
 # and holds folded until the virtual OpenCR takes over (its servos start where the joints are). deg for joint1-4, m
 # for the gripper fingers (the right one mimics the left).
@@ -235,6 +240,8 @@ try:
         px = PhysxSchema.PhysxJointAPI.Apply(st.OverridePrim(f'{ROOT}/Physics/{j}'))
         px.CreateMaxJointVelocityAttr(WHEEL_MAX_VEL)
         px.CreateArmatureAttr(WHEEL_ARMATURE)
+    for j in ('joint1', 'joint2', 'joint3', 'joint4'):
+        PhysxSchema.PhysxJointAPI.Apply(st.OverridePrim(f'{ROOT}/Physics/{j}')).CreateArmatureAttr(ARM_ARMATURE)
     for name, (_, _, combine) in MATERIALS.items():
         PhysxSchema.PhysxMaterialAPI.Apply(st.OverridePrim(f'{ROOT}/PhysicsMaterials/{name}')).CreateFrictionCombineModeAttr(combine)
     st.GetRootLayer().Save()

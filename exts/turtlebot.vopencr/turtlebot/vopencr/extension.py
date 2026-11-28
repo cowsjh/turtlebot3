@@ -25,6 +25,8 @@ ARM = ['joint1', 'joint2', 'joint3', 'joint4', 'gripper_left_joint']
 # linkage; measure finger opening vs servo ticks on the robot and replace.
 GRIPPER_M_PER_RAD = -0.015
 G = 9.80665
+GRIPPER_N_PER_A = 73.5  # finger force per servo current, grip test 2026-10-28 (see build_robot.py)
+KT = 4.1 / 2.3  # Nm/A at the output shaft, XM430-W350 stall torque / stall current at 12 V (e-Manual)
 
 
 class Plant:
@@ -47,6 +49,12 @@ class Plant:
         self.ai = [names.index(n) for n in ARM]
         self.wheel_dofs, self.arm_dofs = body.get_dof_indices(WHEELS), body.get_dof_indices(ARM)
         self.wheel_raw, self.wheel_turns = None, [0.0, 0.0]  # multi-turn wheel encoder (Isaac wraps the angle)
+        # Servo Present Current = the implicit PD drive's effort / KT, recomputed from the gains (the tensor API only
+        # reports applied efforts, not drive forces). ponytail: wheels report 0 A (the HAL takes arm currents only).
+        kp, kd = body.get_dof_gains(dof_indices=self.arm_dofs)
+        self.kp, self.kd = kp.numpy()[0], kd.numpy()[0]
+        self.max_effort = body.get_dof_max_efforts(dof_indices=self.arm_dofs).numpy()[0]
+        self.arm_target = self.step_target = None  # step_target: the target the last physics step ran on
 
     def draw_bias(self):
         return self.rng.normal(0, self.gyro_bias_std, 3), self.rng.normal(0, self.acc_bias_std, 3)
@@ -55,9 +63,10 @@ class Plant:
         return [float(pos[i]) for i in self.ai[:4]] + [float(pos[self.ai[4]]) / GRIPPER_M_PER_RAD]
 
     def apply(self, wheel_vel, servo_pos):
+        self.step_target = self.arm_target  # this callback runs before the step: measure() sees the previous one
+        self.arm_target = np.array(list(servo_pos[:4]) + [servo_pos[4] * GRIPPER_M_PER_RAD])
         self.body.set_dof_velocity_targets(list(wheel_vel), dof_indices=self.wheel_dofs)
-        self.body.set_dof_position_targets(list(servo_pos[:4]) + [servo_pos[4] * GRIPPER_M_PER_RAD],
-                                           dof_indices=self.arm_dofs)
+        self.body.set_dof_position_targets(list(self.arm_target), dof_indices=self.arm_dofs)
 
     def measure(self):
         pos = self.body.get_dof_positions().numpy()[0]
@@ -73,7 +82,13 @@ class Plant:
                                 for t, r, p0 in zip(self.wheel_turns, raw, self.wheel_raw)]
         self.wheel_raw = raw
         jv = [float(vel[i]) for i in self.ai]
-        return dict(wheel_pos=list(self.wheel_turns), wheel_vel=[float(vel[i]) for i in self.wi],
+        q, qd = pos[self.ai].astype(float), vel[self.ai].astype(float)
+        target = q if self.step_target is None else self.step_target
+        effort = np.clip(self.kp * (target - q) - self.kd * qd, -self.max_effort, self.max_effort)
+        current = effort / KT
+        # Gripper: same N/A as the asset's force cap (build_robot.py GRIPPER_MAX_FORCE), so the cap reads as Goal Current
+        current[4] = effort[4] * math.copysign(1.0, GRIPPER_M_PER_RAD) / GRIPPER_N_PER_A
+        return dict(current=list(current), wheel_pos=list(self.wheel_turns), wheel_vel=[float(vel[i]) for i in self.wi],
                     joint_pos=self.servo_angles(pos), joint_vel=jv[:4] + [jv[4] / GRIPPER_M_PER_RAD],
                     gyro=list(gyro), acc=list(acc))
 
