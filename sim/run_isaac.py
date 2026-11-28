@@ -30,6 +30,8 @@ for ext in ('turtlebot.vopencr', 'turtlebot.sensors'):
 try:
     if not omni.usd.get_context().open_stage(str(args.scene)):
         raise RuntimeError(f'cannot open {args.scene}')
+    # Viewport clicks pass through the floor (session-only; Stage window selection still works).
+    omni.usd.get_context().set_pickable('/World/Environment/GroundPlane', False)
     from isaacsim.core.rendering_manager import RenderingManager
     # Standalone Python steps by wall clock unless told: one app update = one scene frame (timeCodesPerSecond).
     RenderingManager.set_dt(1.0 / omni.usd.get_context().get_stage().GetTimeCodesPerSecond())
