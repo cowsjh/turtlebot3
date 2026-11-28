@@ -30,6 +30,19 @@ WHEEL_DAMPING = 2.0       # Nm.s/rad, velocity drive
 WHEEL_MAX_FORCE = 3.0     # Nm, XM430-W210 stall torque ~3 Nm at 12 V (e-Manual)
 WHEEL_MAX_VEL = 462.0     # deg/s = 77 rpm no-load at 12 V (e-Manual)
 WHEEL_ARMATURE = 0.016
+# Arm (XM430-W350, position mode, the firmware leaves the default gains: Position P 800, I 0, D 0). The servo's P term
+# maps position error to PWM: KPP = 800/128 PWM per pulse, PWM 885 = stall torque 4.1 Nm at 12 V, 4096 pulses/rev, so
+# 6.25 * 4.1/885 / (2 pi/4096) = 18.9 Nm/rad, saturating at stall. Damping is the motor's back-EMF line (stall torque /
+# no-load speed 46 rpm). ponytail: no gear friction, so the arm sags more than the real one under gravity.
+ARM_STIFFNESS = 18.9      # Nm/rad
+ARM_DAMPING = 0.85        # Nm.s/rad = 4.1 Nm / 4.82 rad/s
+ARM_MAX_FORCE = 4.1       # Nm
+# Gripper (XM430-W350 on the rack, 0.015 m per rad; the plugin writes Goal Current 80 = 0.215 A, current-based position
+# mode set in the servo's EEPROM). Force cap = 0.215 A * 1.78 Nm/A (4.1 Nm / 2.3 A stall) / 0.015 m; stiffness and
+# damping are the arm's values through r^2. ponytail: assumes the same P scaling in current mode; measure squeeze force.
+GRIPPER_STIFFNESS = ARM_STIFFNESS / 0.015 ** 2   # N/m, ~84 kN/m: closes force-limited, like the real one
+GRIPPER_DAMPING = ARM_DAMPING / 0.015 ** 2 / 10  # N.s/m; /10 keeps the no-load closing speed (~70 mm/s)
+GRIPPER_MAX_FORCE = 80 * 0.00269 * (4.1 / 2.3) / 0.015  # N, ~25.6
 # Start pose (stow, set by eye in the Physics Inspector 2026-11-27): joint state and drive target, so the arm starts
 # and holds folded until the virtual OpenCR takes over (its servos start where the joints are). deg for joint1-4, m
 # for the gripper fingers (the right one mimics the left).
@@ -163,8 +176,8 @@ try:
         entry = Path(URDFImporter(URDFImporterConfig(
             urdf_path=str(URDF), usd_path=tmp, merge_fixed_joints=True, fix_base=False, run_asset_transformer=True,
             joint_target_type={'wheel_.*': 'velocity', 'joint[1-4]': 'position', 'gripper_left_joint': 'position'},
-            override_joint_stiffness={'wheel_.*': 0., 'joint[1-4]': 20., 'gripper_left_joint': 150.},
-            override_joint_damping={'wheel_.*': 1., 'joint[1-4]': 1., 'gripper_left_joint': 5.})).import_urdf())
+            override_joint_stiffness={'wheel_.*': 0., 'joint[1-4]': ARM_STIFFNESS, 'gripper_left_joint': GRIPPER_STIFFNESS},
+            override_joint_damping={'wheel_.*': 1., 'joint[1-4]': ARM_DAMPING, 'gripper_left_joint': GRIPPER_DAMPING})).import_urdf())
         poses = OUT / 'payloads' / 'poses.usda'  # hand-authored named poses: kept across rebuilds
         kept = poses.read_text() if poses.exists() else None
         shutil.rmtree(OUT, ignore_errors=True)
@@ -190,6 +203,10 @@ try:
         drive = UsdPhysics.DriveAPI.Get(st.GetPrimAtPath(f'{ROOT}/Physics/{j}'), 'angular')
         drive.GetDampingAttr().Set(WHEEL_DAMPING * DEG)
         drive.CreateMaxForceAttr(WHEEL_MAX_FORCE)
+    for j in ('joint1', 'joint2', 'joint3', 'joint4'):  # URDF effort="1" would cap the arm below its own weight
+        UsdPhysics.DriveAPI.Get(st.GetPrimAtPath(f'{ROOT}/Physics/{j}'), 'angular').CreateMaxForceAttr(ARM_MAX_FORCE)
+    UsdPhysics.DriveAPI.Get(st.GetPrimAtPath(f'{ROOT}/Physics/gripper_left_joint'), 'linear').CreateMaxForceAttr(
+        GRIPPER_MAX_FORCE)
     for j, value in STOW.items():
         kind = 'linear' if j.startswith('gripper') else 'angular'
         joint = st.GetPrimAtPath(f'{ROOT}/Physics/{j}')
