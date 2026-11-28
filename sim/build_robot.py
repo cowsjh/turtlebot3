@@ -91,8 +91,6 @@ DEPTH_NOISE = {'noise:depth_k_per_m': ('Float', 0.08 / (385.0 * 0.05))}
 CAMERAS = {'camera_color_optical_frame': (615.0, [('/camera/color/image_raw', 'rgb8', None),
                                                   ('/camera/aligned_depth_to_color/image_raw', '16UC1', None)], DEPTH_NOISE)}
 CAMERA_PRIM = 'd435'  # the camera prim's name under its frame (what the viewport's camera list shows)
-# Frames the driver publishes on /tf_static without a stream here, so the TF tree matches the robot's
-TF_ONLY_FRAMES = ['camera_depth_optical_frame']
 CAMERA_SIZE, CAMERA_RATE, CAMERA_CLIP = (640, 480), 30.0, (0.1, 10.0)
 # ICM-20648 as the firmware configures it (gyro DLPF 51 Hz, accel 50 Hz): white noise = datasheet noise density x
 # sqrt(bandwidth) (0.015 dps/sqrt(Hz), 230 ug/sqrt(Hz)); bias = datasheet initial tolerance (+-5 dps, +-25 mg) taken
@@ -151,18 +149,9 @@ def write_sensors(path):
         lidar.CreateAttribute(name, getattr(Sdf.ValueTypeNames, kind)).Set(value)
     lidar.CreateAttribute('ros:topics', Sdf.ValueTypeNames.StringArray).Set(LIDAR_TOPICS)  # turtlebot.sensors
     w, h = CAMERA_SIZE
-    # The D435's static TF (camera_link -> <stream>_frame -> <stream>_optical_frame), which realsense2_camera publishes
-    # on the robot and turtlebot.sensors publishes here: the intermediate frames, and the chain on each camera prim
-    camera_link = frame('camera_link').name
-    for name in [*CAMERAS, *TF_ONLY_FRAMES]:
-        frame(name.replace('_optical_frame', '_frame'))
-    for name in TF_ONLY_FRAMES:  # the chain sits on the frame Xform itself
-        st.GetPrimAtPath(frame(name)).CreateAttribute('ros:tf_frames', Sdf.ValueTypeNames.StringArray).Set(
-            [camera_link, name.replace('_optical_frame', '_frame'), name])
+    # Camera frames are render viewpoints only: their TF comes from the URDF (robot_state_publisher, mode:=virtual)
     for name, (fx, outputs, extra) in CAMERAS.items():
         cam = UsdGeom.Camera.Define(st, frame(name).AppendChild(CAMERA_PRIM))
-        cam.GetPrim().CreateAttribute('ros:tf_frames', Sdf.ValueTypeNames.StringArray).Set(
-            [camera_link, name.replace('_optical_frame', '_frame'), name])
         cam.AddRotateXOp().Set(180.0)  # USD camera looks down -Z with +Y up; ROS optical frame is +Z forward, +Y down
         aperture = 20.955  # mm; any value works, focal length follows from fx
         cam.CreateHorizontalApertureAttr(aperture)
