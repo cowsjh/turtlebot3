@@ -55,6 +55,7 @@ class Plant:
         self.kp, self.kd = kp.numpy()[0], kd.numpy()[0]
         self.max_effort = body.get_dof_max_efforts(dof_indices=self.arm_dofs).numpy()[0]
         self.arm_target = self.step_target = None  # step_target: the target the last physics step ran on
+        self.arm_q = None  # arm joint positions at the previous step, for the velocity
 
     def draw_bias(self):
         return self.rng.normal(0, self.gyro_bias_std, 3), self.rng.normal(0, self.acc_bias_std, 3)
@@ -68,7 +69,7 @@ class Plant:
         self.body.set_dof_velocity_targets(list(wheel_vel), dof_indices=self.wheel_dofs)
         self.body.set_dof_position_targets(list(self.arm_target), dof_indices=self.arm_dofs)
 
-    def measure(self):
+    def measure(self, dt):
         pos = self.body.get_dof_positions().numpy()[0]
         vel = self.body.get_dof_velocities().numpy()[0]
         imu = self.imu.get_data()  # specific force (+g up at rest) and angular velocity in imu_link
@@ -81,8 +82,13 @@ class Plant:
             self.wheel_turns = [t + (r - p0 + math.pi) % (2 * math.pi) - math.pi
                                 for t, r, p0 in zip(self.wheel_turns, raw, self.wheel_raw)]
         self.wheel_raw = raw
-        jv = [float(vel[i]) for i in self.ai]
-        q, qd = pos[self.ai].astype(float), vel[self.ai].astype(float)
+        # Arm velocity from the position change over the step, as the servo's encoder gives it: PhysX reports a
+        # velocity on a gravity-loaded joint at rest (joint3 at stow -0.12 rad/s, position constant; 2026-11-29),
+        # which would show in /joint_states and, through the damping term, cut the current by 25 %.
+        q = pos[self.ai].astype(float)
+        qd = np.zeros_like(q) if self.arm_q is None or dt <= 0 else (q - self.arm_q) / dt
+        self.arm_q = q
+        jv = [float(v) for v in qd]
         target = q if self.step_target is None else self.step_target
         effort = np.clip(self.kp * (target - q) - self.kd * qd, -self.max_effort, self.max_effort)
         current = effort / KT
@@ -136,7 +142,7 @@ class VirtualOpenCRExtension(omni.ext.IExt):
                 return
             wheels, servos, _ = self.board.targets()
             self.plant.apply(wheels, servos)
-            self.board.set_state(**self.plant.measure())
+            self.board.set_state(**self.plant.measure(dt))
         except Exception as e:  # never break the physics loop
             carb.log_error(f'[turtlebot.vopencr] {e}')
             self.plant = None
@@ -148,7 +154,7 @@ class VirtualOpenCRExtension(omni.ext.IExt):
             if plant is not None:  # the chip's bias is fixed at power-on: draw it with the board, keep it across runs
                 self.imu_bias = self.imu_bias if self.board is not None else plant.draw_bias()
                 plant.bias = self.imu_bias
-            state = plant.measure() if plant is not None else None
+            state = plant.measure(0.0) if plant is not None else None
         except Exception:  # right after Play the physics view is not ready yet: try again next step (bounded)
             self.not_ready += 1
             if self.not_ready > 60:

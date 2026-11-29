@@ -18,7 +18,7 @@ parser.add_argument('--headless', action='store_true')
 args = parser.parse_args()
 
 from isaacsim import SimulationApp  # noqa: E402
-app = SimulationApp({'headless': args.headless})
+app = SimulationApp({'headless': args.headless, 'disable_viewport_updates': args.headless})  # headless: only the sensors render
 import omni.kit.app  # noqa: E402
 import omni.timeline  # noqa: E402
 import omni.usd  # noqa: E402
@@ -43,10 +43,15 @@ try:
     timeline = omni.timeline.get_timeline_interface()
     timeline.play()
     t_wall = time.monotonic()
+    t_log = (0.0, 0.0)
     while app.is_running():
         app.update()
-        ahead = timeline.get_current_time() - (time.monotonic() - t_wall)
+        sim_t, wall_t = timeline.get_current_time(), time.monotonic() - t_wall
+        ahead = sim_t - wall_t
         if ahead > 0:  # the board runs on the wall clock like the real one: keep physics at real time
             time.sleep(ahead)
+        if wall_t - t_log[1] >= 10.0:  # below 1.0 the robot moves slower than the board's clock expects
+            print(f'[run_isaac] real-time factor {(sim_t - t_log[0]) / (wall_t - t_log[1]):.2f}', flush=True)
+            t_log = (sim_t, wall_t)
 finally:
     app.close()

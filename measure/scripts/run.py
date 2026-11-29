@@ -4,6 +4,8 @@ segments, so analyze.py can compute several items of measure/README.md from the 
     python3 measure/scripts/run.py arm      # arm clear of anything (about 5 min, ends in stow)
     python3 measure/scripts/run.py wheel    # wheels off the floor (about 20 s)
     python3 measure/scripts/run.py stiction # arm clear of anything (about 4 min, ends in stow)
+    add --no-camera to leave camera_info out (Isaac: a camera subscriber makes it render, which slows the sim below
+    real time on an 8 GB laptop GPU)
 Output: measure/bags/<yyyy-mm-dd_HHMMSS>_<arm|wheel>/ (the bag plus segments.json, the time window of each segment).
 
 Segments, in order:
@@ -209,12 +211,16 @@ class Run:
 
 
 def main():
-    if sys.argv[1:] not in (['arm'], ['wheel'], ['stiction']):
+    args = sys.argv[1:]
+    no_camera = '--no-camera' in args
+    args = [a for a in args if a != '--no-camera']
+    if args not in (['arm'], ['wheel'], ['stiction']):
         sys.exit(__doc__)
-    mode = sys.argv[1]
+    mode = args[0]
+    topics = [t for t in TOPICS if not (no_camera and t.startswith('/camera'))]
     out = Path(__file__).resolve().parent.parent / 'bags' / f'{datetime.now():%Y-%m-%d_%H%M%S}_{mode}'
     out.mkdir(parents=True)
-    bag = subprocess.Popen(['ros2', 'bag', 'record', '-o', str(out / 'bag'), '--topics', *TOPICS],
+    bag = subprocess.Popen(['ros2', 'bag', 'record', '-o', str(out / 'bag'), '--topics', *topics],
                            stdout=open(out / 'record.log', 'w'), stderr=subprocess.STDOUT)
     rclpy.init()
     try:
