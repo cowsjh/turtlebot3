@@ -4,8 +4,8 @@ segments, so analyze.py can compute several items of measure/README.md from the 
     python3 measure/scripts/run.py arm      # arm clear of anything (about 5 min, ends in stow)
     python3 measure/scripts/run.py wheel    # wheels off the floor (about 20 s)
     python3 measure/scripts/run.py stiction # arm clear of anything (about 4 min, ends in stow)
-    add --no-camera to leave camera_info out (Isaac: a camera subscriber makes it render, which slows the sim below
-    real time on an 8 GB laptop GPU)
+    add --sim-time against the Isaac virtual robot (mode:=virtual runs on its /clock): segments, holds and the bag
+    then use sim time, so the run means the same however fast Isaac goes. --no-camera leaves camera_info out.
 Output: measure/bags/<yyyy-mm-dd_HHMMSS>_<arm|wheel>/ (the bag plus segments.json, the time window of each segment).
 
 Segments, in order:
@@ -33,6 +33,7 @@ from control_msgs.action import FollowJointTrajectory
 from geometry_msgs.msg import TwistStamped
 from std_msgs.msg import Float64MultiArray
 from rclpy.action import ActionClient
+from rclpy.parameter import Parameter
 from trajectory_msgs.msg import JointTrajectoryPoint
 
 JOINTS = ['joint1', 'joint2', 'joint3', 'joint4']
@@ -56,8 +57,8 @@ TOPICS = ['/joint_states', '/arm_controller/controller_state', '/imu', '/odom', 
 
 
 class Run:
-    def __init__(self, out):
-        self.node = rclpy.create_node('measure_run')
+    def __init__(self, out, sim_time=False):
+        self.node = rclpy.create_node('measure_run', parameter_overrides=[Parameter('use_sim_time', value=sim_time)])
         self.arm = ActionClient(self.node, FollowJointTrajectory, '/arm_controller/follow_joint_trajectory')
         self.cmd_vel = self.node.create_publisher(TwistStamped, '/cmd_vel', 10)
         self.profile = self.node.create_publisher(Float64MultiArray, '/profile_controller/commands', 10)
@@ -101,9 +102,10 @@ class Run:
         self.move([(q, [0.0] * 4, seconds)])
 
     def hold(self, seconds):
-        end = time.monotonic() + seconds
-        while time.monotonic() < end:
-            rclpy.spin_once(self.node, timeout_sec=0.05)
+        """Wait on the node's clock (sim time with --sim-time)."""
+        end = self.now() + seconds
+        while self.now() < end:
+            rclpy.spin_once(self.node, timeout_sec=0.01)
 
     def still(self, seconds=10.0, arm=True):
         if arm:
@@ -201,8 +203,8 @@ class Run:
         for linear, angular in ((0.1, 0.0), (0.0, 0.5)):
             with self.segment('wheel', linear=linear, angular=angular):
                 for value, seconds in ((1.0, 3.0), (0.0, 2.0)):
-                    end = time.monotonic() + seconds
-                    while time.monotonic() < end:
+                    end = self.now() + seconds
+                    while self.now() < end:
                         msg = TwistStamped()
                         msg.header.stamp = self.node.get_clock().now().to_msg()
                         msg.twist.linear.x, msg.twist.angular.z = value * linear, value * angular
@@ -212,19 +214,25 @@ class Run:
 
 def main():
     args = sys.argv[1:]
-    no_camera = '--no-camera' in args
-    args = [a for a in args if a != '--no-camera']
+    no_camera, sim_time = '--no-camera' in args, '--sim-time' in args
+    args = [a for a in args if a not in ('--no-camera', '--sim-time')]
     if args not in (['arm'], ['wheel'], ['stiction']):
         sys.exit(__doc__)
     mode = args[0]
     topics = [t for t in TOPICS if not (no_camera and t.startswith('/camera'))]
     out = Path(__file__).resolve().parent.parent / 'bags' / f'{datetime.now():%Y-%m-%d_%H%M%S}_{mode}'
     out.mkdir(parents=True)
-    bag = subprocess.Popen(['ros2', 'bag', 'record', '-o', str(out / 'bag'), '--topics', *topics],
+    bag = subprocess.Popen(['ros2', 'bag', 'record', '-o', str(out / 'bag'), *(['--use-sim-time'] if sim_time else []),
+                            '--topics', *topics],
                            stdout=open(out / 'record.log', 'w'), stderr=subprocess.STDOUT)
     rclpy.init()
     try:
-        run = Run(out)
+        run = Run(out, sim_time)
+        end = time.monotonic() + 20.0
+        while sim_time and run.now() == 0.0:  # no /clock yet
+            if time.monotonic() > end:
+                sys.exit('no /clock after 20 s: is Isaac playing (turtlebot.sensors publishes it)?')
+            rclpy.spin_once(run.node, timeout_sec=0.1)
         run.hold(3.0)  # the recorder subscribes
         # a new node discovers a robot over Wi-Fi in several seconds (ros2 topic list asks the long-running daemon)
         end = time.monotonic() + 20.0

@@ -1,6 +1,7 @@
 """Controllers and drivers of the robot. mode:=hardware is the real robot (OpenCR on /dev/ttyACM0, LiDAR, D435);
 mode:=virtual is the same OpenCR path against the virtual board of Isaac (/tmp/vopencr; Isaac publishes the LiDAR
-and camera itself); mode:=mock replaces the board with mock_components (no hardware, no IMU)."""
+and camera itself, and /clock: every node here runs with use_sim_time, like the board's firmware); mode:=mock replaces
+the board with mock_components (no hardware, no IMU)."""
 from pathlib import Path
 from xml.dom import minidom
 
@@ -56,6 +57,7 @@ def start(context):
     if mode == 'hardware':
         drop_driver_frames(model)
     model = model.toxml()
+    sim_time = {'use_sim_time': mode == 'virtual'}
     controllers_yaml = str(Path(share('turtlebot_bringup')) / 'config/controllers.yaml')
     controllers = ['joint_state_broadcaster', 'diff_drive_controller', 'arm_controller', 'gripper_controller',
                    'profile_controller']
@@ -63,13 +65,13 @@ def start(context):
         controllers.append('imu_broadcaster')
     nodes = [
         Node(package='robot_state_publisher', executable='robot_state_publisher',
-             parameters=[{'robot_description': ParameterValue(model, value_type=str)}]),
-        Node(package='controller_manager', executable='ros2_control_node', parameters=[controllers_yaml]),
+             parameters=[{'robot_description': ParameterValue(model, value_type=str)}, sim_time]),
+        Node(package='controller_manager', executable='ros2_control_node', parameters=[controllers_yaml, sim_time]),
         spawner := Node(package='controller_manager', executable='spawner',
                         arguments=[*controllers, '--param-file', controllers_yaml, '--activate-as-group',
                                    '--switch-timeout', '120', '--controller-ros-args',
                                    '-r /diff_drive_controller/cmd_vel:=/cmd_vel -r /diff_drive_controller/odom:=/odom '
-                                   '-r /imu_broadcaster/imu:=/imu']),
+                                   '-r /imu_broadcaster/imu:=/imu']),  # use_sim_time: the manager passes its own
     ]
     if arg('stow').lower() == 'true':
         # once the controllers are up: the arm goes to stow over 5 s (the stack starts by holding the present pose)

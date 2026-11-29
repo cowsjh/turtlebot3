@@ -59,12 +59,12 @@ python3 measure/scripts/run.py stiction
 
 카메라 `camera_info`도 같이 녹화해 intrinsic과 image–joint stamp 차이(4)를 낸다. 영상은 크기 때문에 녹화하지 않는다.
 
-Isaac 가상 봇에서 잴 때는 `--no-camera`를 붙인다. 카메라를 구독하면 Isaac이 렌더링하느라 실시간보다 느려진다(8 GB GPU에서 0.6배). `sim/run_isaac.py`가 10초마다 찍는 `real-time factor`가 1에 가까워야 실물과 비교할 수 있다.
+Isaac 가상 봇에서 잴 때는 `--sim-time`을 붙인다. `mode:=virtual`은 Isaac의 물리 시간(`/clock`)으로 돌기 때문에, run.py의 구간·대기·bag도 같은 시간을 써야 한다. 이렇게 하면 Isaac이 GUI나 카메라 때문에 실시간보다 느려도 결과가 같다. `--no-camera`는 `camera_info`를 빼고 녹화한다.
 
 결과는 화면에 출력되고 그 run 폴더의 `summary.json`에 남는다.
 
 ```bash
-python3 measure/scripts/analyze.py measure/bags/<yyyy-mm-dd_HHMMSS>_<arm|wheel>
+python3 measure/scripts/analyze.py measure/bags/<yyyy-mm-dd_HHMMSS>_<arm|wheel|stiction>
 ```
 
 - 정지마찰: 같은 각도에서 정지 상태로부터 위·아래로 움직이기 시작할 때 전류(2 tick 움직이기 전까지의 최대값)의 차이 절반이다. 합의 절반은 그 자세의 중력 torque다.

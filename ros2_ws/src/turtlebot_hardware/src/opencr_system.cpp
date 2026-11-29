@@ -91,7 +91,7 @@ public:
       RCLCPP_FATAL(LOG, "cannot open %s", p["port"].c_str());
       return CallbackReturn::ERROR;
     }
-    if (!read_table()) {
+    if (!read_table_patiently()) {
       RCLCPP_FATAL(LOG, "no OpenCR (ID %d) on %s", ID, p["port"].c_str());
       return CallbackReturn::ERROR;
     }
@@ -110,7 +110,7 @@ public:
     packet_->write1ByteTxOnly(port_.get(), ID, IMU_RECALIBRATION, 1);
     RCLCPP_INFO(LOG, "IMU re-calibration (3 s, keep the robot still)");
     std::this_thread::sleep_for(std::chrono::seconds(3));
-    if (!read_table()) {
+    if (!read_table_patiently()) {
       return CallbackReturn::ERROR;
     }
     // Hold the present pose: the controllers start from it.
@@ -260,6 +260,18 @@ private:
     std::memcpy(&value, &table_[address], sizeof(T));
     return value;
   }
+  // The firmware answers once it has booted or calibrated, and the virtual board does both on sim time, which can run
+  // several times slower than the wall clock (Isaac GUI): ask for up to 15 s. A real board answers at once.
+  bool read_table_patiently()
+  {
+    bool ok = read_table();
+    for (int i = 0; !ok && i < 30; ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(500));
+      ok = read_table();
+    }
+    return ok;
+  }
+
   // While active, a failure only counts a miss until MAX_MISSES in a row; before that (on_activate) it is an error.
   return_type tolerate(int & misses, const char * what)
   {

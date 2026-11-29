@@ -70,6 +70,8 @@ headless로 실행:
 
 로그에 `[turtlebot.vopencr] board powered on`이 뜨고 약 8초 뒤 펌웨어 부팅이 끝난다.
 
+가상 봇은 Isaac의 물리 시간으로 돈다. 물리는 200 Hz, 앱 갱신 한 번에 10 ms씩 진행하고, `turtlebot.sensors`가 이 시간을 `/clock`으로 publish한다. 가상 OpenCR 펌웨어, `mode:=virtual` bringup(`use_sim_time`), LiDAR·카메라 stamp가 모두 이 시간을 쓴다. 그래서 GUI나 카메라 렌더링 때문에 Isaac이 실시간보다 느려져도 로봇 쪽 타이밍은 실물과 같다(느려진 만큼 전체가 천천히 돈다). 실제 속도는 `run_isaac.py`가 10초마다 찍는 `real-time factor`로 본다(headless 약 1.0, GUI 약 0.5). `mode:=virtual`에 붙는 노드(MoveIt, 직접 띄운 노드)도 `use_sim_time:=true`로 띄운다.
+
 ## SBC 쪽 ROS 스택
 
 ```bash
@@ -106,6 +108,12 @@ MoveIt (선택):
 
 ```bash
 ros2 launch turtlebot_bringup move_group.launch.py
+```
+
+Isaac 가상 봇에는:
+
+```bash
+ros2 launch turtlebot_bringup move_group.launch.py use_sim_time:=true
 ```
 
 ## 확인

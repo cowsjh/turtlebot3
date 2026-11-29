@@ -8,6 +8,7 @@ keywords = ["turtlebot3", "lidar", "realsense", "ros2"]
 [dependencies]
 "omni.timeline" = {}
 "omni.usd" = {}
+"omni.physx" = {}
 "omni.replicator.core" = {}
 "isaacsim.sensors.experimental.rtx" = {}
 

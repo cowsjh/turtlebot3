@@ -35,6 +35,10 @@ class Board:
         self.lib.vo_set_state(D2(*wheel_pos), D2(*wheel_vel), D5(*joint_pos), D5(*joint_vel),
                               D5(*current) if current is not None else None, D3(*gyro), D3(*acc))
 
+    def set_time(self, t):
+        """Physics time [s]: the board's clock from now on (sim time; monotonic across runs)."""
+        self.lib.vo_set_time(ctypes.c_double(t))
+
     def resync(self):
         """The plant was reset under the board (Stop -> Play): call after set_state, servos hold the new pose."""
         self.lib.vo_resync()

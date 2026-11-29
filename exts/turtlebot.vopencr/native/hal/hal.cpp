@@ -1,5 +1,6 @@
 // OpenCR board hardware for the host: clock, pins, USB CDC (pseudo-terminal), debug UART, SPI with an
 // ICM-20648 register model. The DYNAMIXEL bus (Serial3) is in servo_bus.cpp.
+#include <atomic>
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
@@ -14,13 +15,27 @@
 
 namespace {
 const auto t0 = std::chrono::steady_clock::now();
+std::atomic<int64_t> sim_us{-1};  // board time driven by the simulator, -1 until it sets one
+int64_t sim_base = 0;               // board time at the first physics time, so the clock never steps back
+int64_t steady_us() {
+  return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+}
 uint8_t pins[128] = {0};
 uint8_t leds[8] = {0};
 }  // namespace
 
-uint32_t micros(void) {
-  return (uint32_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+namespace sim {
+void set_clock_us(int64_t us) {  // simulator thread only
+  if (sim_us < 0) sim_base = steady_us() - us;  // the firmware booted on the steady clock: continue from there
+  sim_us = sim_base + us;
 }
+int64_t clock_us() {
+  const int64_t s = sim_us;
+  return s >= 0 ? s : steady_us();
+}
+}  // namespace sim
+
+uint32_t micros(void) { return (uint32_t)sim::clock_us(); }
 uint32_t millis(void) { return micros() / 1000; }
 void delay(uint32_t ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 void delay_ms(uint32_t ms) { delay(ms); }

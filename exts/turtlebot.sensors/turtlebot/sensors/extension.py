@@ -1,8 +1,10 @@
 """Kit extension: the USB sensor drivers of the SBC (coin_d4_driver for the LDS-03, realsense2_camera for the D435).
 
 On Play it finds the prims with a ros:topics attribute (robot asset payloads/sensors.usda) and publishes them every
-render update with the Lyrical rclpy of the shell that started Isaac (source /opt/ros/lyrical/setup.bash first). Stamps are wall
-clock, as the real drivers stamp, so the SBC runs without use_sim_time, like on the robot.
+render update with the Lyrical rclpy of the shell that started Isaac (source /opt/ros/lyrical/setup.bash first). It also
+publishes /clock, the physics time (one message per physics step, never reset by Stop -> Play), and stamps with it:
+the SBC side runs with use_sim_time (robot.launch.py mode:=virtual), as does the virtual OpenCR's firmware, so the
+robot keeps the real robot's timing however fast Isaac runs (GUI, cameras on).
 
 Prim attributes:
   string[] ros:topics     one per output; camera_info goes next to each image topic
@@ -16,13 +18,13 @@ LiDAR range noise is the prim's own omni:sensor:Core:rangeAccuracyM (applied by 
 frame_id is the parent Xform name (the URDF frame) unless ros:frame_ids says otherwise.
 """
 import math
-import time
 from concurrent.futures import ThreadPoolExecutor
 
 import carb
 import numpy as np
 import omni.ext
 import omni.kit.app
+import omni.physx
 import omni.timeline
 import omni.usd
 from pxr import Usd, UsdGeom
@@ -77,9 +79,10 @@ class Camera:
             self.product, self.annotators = None, {}
 
     def publish(self, now, stamp):
-        if now - self.last < self.period * 0.95:
+        if now < self.last + self.period - 1e-6:
             return
-        self.last = now
+        # next frame one period after this one's slot, not after now: updates come every 10 ms, so 30 Hz is 30/40 ms
+        self.last = now if now - self.last > 2 * self.period else self.last + self.period
         if any(i.get_subscription_count() or p.get_subscription_count() for _, _, _, i, p in self.outputs):
             self.last_sub = now
         self.render(now - self.last_sub < 2.0)
@@ -167,10 +170,12 @@ class Lidar:
 class SensorDriversExtension(omni.ext.IExt):
     def on_startup(self, ext_id):
         self.node, self.drivers, self.searched, self.run, self.last_time = None, [], None, 0, -1.0
+        self.sim_time, self.physics_sub = 0.0, None  # same count as turtlebot.vopencr's board clock
         try:
             import rclpy
             import rclpy.signals
             from rclpy.qos import qos_profile_sensor_data
+            from rosgraph_msgs.msg import Clock
             from sensor_msgs.msg import CameraInfo, Image, LaserScan
         except ImportError as e:
             carb.log_error(f'[turtlebot.sensors] no rclpy ({e}): start Isaac from a shell that sourced /opt/ros/lyrical/setup.bash')
@@ -179,8 +184,24 @@ class SensorDriversExtension(omni.ext.IExt):
             rclpy.init(signal_handler_options=rclpy.signals.SignalHandlerOptions.NO)
         self.rclpy, self.node = rclpy, rclpy.create_node('isaac_sensor_drivers')
         self.msgs = dict(Image=Image, CameraInfo=CameraInfo, LaserScan=LaserScan, qos=qos_profile_sensor_data)
+        self.clock, self.clock_pub = Clock(), self.node.create_publisher(Clock, '/clock', 10)
+        self.physics_sub = omni.physx.get_physx_interface().subscribe_physics_step_events(self.on_step)
         self.timeline = omni.timeline.get_timeline_interface()
         self.sub = omni.kit.app.get_app().get_update_event_stream().create_subscription_to_pop(self.on_update)
+
+    def stamp(self, t):
+        self.clock.clock.sec, self.clock.clock.nanosec = int(t), int(round((t % 1) * 1e9)) % 1000000000
+        return self.clock.clock
+
+    def on_step(self, dt):
+        """Before each physics step: /clock = the time of the state the board reports during it."""
+        try:
+            if self.rclpy.ok():
+                self.stamp(self.sim_time)
+                self.clock_pub.publish(self.clock)
+        except Exception as e:
+            carb.log_error(f'[turtlebot.sensors] /clock: {e}')
+        self.sim_time += dt
 
     def on_update(self, _):
         try:
@@ -193,8 +214,8 @@ class SensorDriversExtension(omni.ext.IExt):
             key = (omni.usd.get_context().get_stage_id(), self.run)
             if key != self.searched:
                 self.attach(key)
-            stamp = self.node.get_clock().now().to_msg()
-            now = time.monotonic()
+            now = self.sim_time  # the rendered state is the one after the last physics step
+            stamp = type(self.clock.clock)(sec=int(now), nanosec=int(round((now % 1) * 1e9)) % 1000000000)
             for d in self.drivers:
                 d.publish(now, stamp)
             for d in self.drivers:  # surface worker-thread errors here, where they are logged and detach
@@ -227,7 +248,7 @@ class SensorDriversExtension(omni.ext.IExt):
         self.drivers = []
 
     def on_shutdown(self):
-        self.sub = None
+        self.sub = self.physics_sub = None
         if self.node is not None:
             self.detach()
             self.node.destroy_node()

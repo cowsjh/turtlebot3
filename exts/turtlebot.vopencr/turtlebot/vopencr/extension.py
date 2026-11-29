@@ -124,11 +124,15 @@ class VirtualOpenCRExtension(omni.ext.IExt):
         # The stage is searched once per run (Play from Stop) and stage, not every physics step: a scene without the
         # robot costs nothing after the first step.
         self.run, self.searched, self.not_ready = 0, None, 0
+        # Physics time since the extension started, never reset (Stop -> Play keeps counting): the board's clock, so
+        # the firmware runs on sim time like the SBC with use_sim_time (/clock from turtlebot.sensors, same count).
+        self.sim_time = 0.0
         self.timeline = omni.timeline.get_timeline_interface()
         self.sub = omni.physx.get_physx_interface().subscribe_physics_step_events(self.on_step)
         carb.log_info(f'[turtlebot.vopencr] waiting for Play, then powering the board on {self.port}')
 
     def on_step(self, dt):
+        t, self.sim_time = self.sim_time, self.sim_time + dt  # this callback runs before the step: state at t
         try:
             now = self.timeline.get_current_time()
             if now < self.last_time:  # Stop -> Play reset the stage: a new run
@@ -143,6 +147,7 @@ class VirtualOpenCRExtension(omni.ext.IExt):
             wheels, servos, _ = self.board.targets()
             self.plant.apply(wheels, servos)
             self.board.set_state(**self.plant.measure(dt))
+            self.board.set_time(t)
         except Exception as e:  # never break the physics loop
             carb.log_error(f'[turtlebot.vopencr] {e}')
             self.plant = None

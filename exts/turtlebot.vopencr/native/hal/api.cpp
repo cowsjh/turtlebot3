@@ -63,10 +63,10 @@ VO_API int vo_start(const char *port, const double *start_joints, int kinematic)
   running = true;
   fw = std::thread([] {
     setup();
-    auto last = std::chrono::steady_clock::now();
+    int64_t last = sim::clock_us();
     while (running) {
-      auto now = std::chrono::steady_clock::now();
-      sim::servos_step(std::chrono::duration<double>(now - last).count());
+      const int64_t now = sim::clock_us();
+      sim::servos_step((now - last) * 1e-6);
       last = now;
       if (sim::kinematic) {
         std::lock_guard<std::mutex> lock(sim::mutex);
@@ -117,6 +117,9 @@ VO_API void vo_set_state(const double *wheel_pos, const double *wheel_vel, const
     sim::imu.acc[i] = acc[i];
   }
 }
+
+// Physics time [s] of the state just set: from here on the board's clock (millis, the servo profiles) follows it.
+VO_API void vo_set_time(double t) { sim::set_clock_us((int64_t)std::llround(t * 1e6)); }
 
 // The plant was reset under the board (simulator Stop -> Play): servos hold where the joints now are.
 VO_API void vo_resync(void) {

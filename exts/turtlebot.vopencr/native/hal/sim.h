@@ -27,6 +27,10 @@ extern Servo servos[N_SERVOS];
 extern Imu imu;
 extern bool kinematic;  // no simulator attached: present follows the setpoint
 
+// Board clock [us]. A simulator drives it with the physics time (vo_set_time), so the firmware and the servo
+// profiles run on sim time however fast the simulator goes; without one it is the steady clock.
+int64_t clock_us();
+void set_clock_us(int64_t us);
 int pty_master();
 void bus_write(const uint8_t *buf, size_t len);  // master -> servos
 int bus_available();

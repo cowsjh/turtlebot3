@@ -33,13 +33,10 @@ try:
     # Viewport clicks pass through the floor (session-only; Stage window selection still works).
     omni.usd.get_context().set_pickable('/World/Environment/GroundPlane', False)
     from isaacsim.core.rendering_manager import RenderingManager
-    # One app update = one physics step (physxScene:timeStepsPerSecond, 120 Hz): the board reads the servos every
-    # 10 ms on the wall clock, and two steps per 33 ms frame left it a state that changed only every 33 ms. The
-    # cameras still publish at their ros:rate (turtlebot.sensors), but render every update.
-    from pxr import UsdPhysics
-    stage = omni.usd.get_context().get_stage()
-    scene = next(p for p in stage.Traverse() if p.IsA(UsdPhysics.Scene))
-    RenderingManager.set_dt(1.0 / scene.GetAttribute('physxScene:timeStepsPerSecond').Get())
+    # One app update = 10 ms of physics (two 200 Hz steps, physxScene:timeStepsPerSecond), the period of the board
+    # and of ros2_control. Everything robot-side runs on that physics time (/clock, use_sim_time), so a slow update
+    # (GUI, cameras) slows the run down but does not change the robot's timing.
+    RenderingManager.set_dt(0.01)
     timeline = omni.timeline.get_timeline_interface()
     timeline.play()
     t_wall = time.monotonic()
@@ -48,9 +45,9 @@ try:
         app.update()
         sim_t, wall_t = timeline.get_current_time(), time.monotonic() - t_wall
         ahead = sim_t - wall_t
-        if ahead > 0:  # the board runs on the wall clock like the real one: keep physics at real time
+        if ahead > 0:  # at most real time: the robot runs on physics time, but people watch on the wall clock
             time.sleep(ahead)
-        if wall_t - t_log[1] >= 10.0:  # below 1.0 the robot moves slower than the board's clock expects
+        if wall_t - t_log[1] >= 10.0:  # below 1.0 the whole robot side (on /clock) runs that much slower
             print(f'[run_isaac] real-time factor {(sim_t - t_log[0]) / (wall_t - t_log[1]):.2f}', flush=True)
             t_log = (sim_t, wall_t)
 finally:
