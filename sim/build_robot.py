@@ -39,14 +39,17 @@ ARM_DAMPING = 0.90        # Nm.s/rad; the back-EMF line 4.1 Nm / 4.82 rad/s = 0.
 ARM_MAX_FORCE = 4.1       # Nm
 # Reflected rotor inertia, fitted with ARM_DAMPING on the real arm (2026-11-29): 16 profile-off 0.1 rad steps of
 # measure/scripts/run.py arm, one shared value for joint1-4, a 1-DoF model of this drive (K 18.9, URDF link inertia,
-# ARM_FRICTION); position rms 0.13-0.48 deg (0.36-0.70 deg with the earlier 0.85 / 0.044). The W210 (wheels) and
+# the then ARM_FRICTION 0.104/0.119 Nm); position rms 0.13-0.48 deg (0.36-0.70 deg with the earlier 0.85 / 0.044). The W210 (wheels) and
 # W350 (arm) share the motor, so the wheels' armature is this one / (353.5/212.6)^2 (gear ratios, e-Manual).
 # Gripper left out: through the 0.015 m/rad rack it would be ~200 kg of finger mass, and its damping is already tuned.
 ARM_ARMATURE = 0.0135      # kg.m^2
-# Gear Coulomb friction (Nm), measured on the real arm (measure/scripts/run.py arm, two 100 Hz runs, 2026-11-29): half
-# the Present Current difference of the two sweep directions at the same angle, times Kt 1.78 Nm/A (approximate).
-# joint1 and joint4 are below the current resolution (~0.002 Nm), so none. Static = dynamic: stiction not measured.
-ARM_FRICTION = {'joint2': 0.104, 'joint3': 0.119}
+# Gear friction (static, dynamic) in Nm per joint, none. Measured on the real arm (measure/, 2026-11-29): dynamic
+# 0.10-0.12 Nm and static 0.25 Nm under load (about 0.75 x the gravity torque) on joint2/3, ~0 on joint1/4. The real
+# gear friction holds the arm up (stow sag 0.43-1.14 deg vs 1.42 deg from gravity / stiffness), but PhysX joint friction
+# opposes the drive, not the motion: on a joint the drive holds against gravity it adds to the sag (joint3 at stow
+# 1.44 deg without friction, 1.97 with 0.17 Nm, 1.9-2.5 deg chattering with static 0.36 > dynamic 0.17; headless
+# probe 2026-11-29). So none: the sim sags as the frictionless real arm would, 1.5-4.4 mm more at the gripper.
+ARM_FRICTION = {}
 # Gripper (XM430-W350 on the rack, 0.015 m per rad; the plugin writes Goal Current 80 = 0.215 A, current-based position
 # mode set in the servo's EEPROM). Force cap = 0.215 A * 73.5 N/A per finger, from a grip test on another XM430-W350
 # gripper (2026-10-28); the datasheet route (1.78 Nm/A / 0.015 m) gave 25.6 N. Stiffness and damping are the arm's
@@ -244,8 +247,8 @@ try:
         PhysxSchema.PhysxJointAPI.Apply(prim).CreateArmatureAttr(ARM_ARMATURE)
         if j in ARM_FRICTION:  # per-axis joint friction, as isaacsim.robot_setup.sysid writes it
             prim.ApplyAPI('PhysxJointAxisAPI', 'angular')
-            for attr in ('staticFrictionEffort', 'dynamicFrictionEffort'):
-                prim.CreateAttribute(f'physxJointAxis:angular:{attr}', Sdf.ValueTypeNames.Float).Set(ARM_FRICTION[j])
+            for attr, value in zip(('staticFrictionEffort', 'dynamicFrictionEffort'), ARM_FRICTION[j]):
+                prim.CreateAttribute(f'physxJointAxis:angular:{attr}', Sdf.ValueTypeNames.Float).Set(value)
     for name, (_, _, combine) in MATERIALS.items():
         PhysxSchema.PhysxMaterialAPI.Apply(st.OverridePrim(f'{ROOT}/PhysicsMaterials/{name}')).CreateFrictionCombineModeAttr(combine)
     st.GetRootLayer().Save()
