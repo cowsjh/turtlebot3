@@ -57,7 +57,7 @@ def start(context):
     if mode == 'hardware':
         drop_driver_frames(model)
     model = model.toxml()
-    sim_time = {'use_sim_time': mode == 'virtual'}
+    sim_time = {'use_sim_time': mode == 'virtual' and arg('use_sim_time').lower() == 'true'}
     controllers_yaml = str(Path(share('turtlebot_bringup')) / 'config/controllers.yaml')
     controllers = ['joint_state_broadcaster', 'diff_drive_controller', 'arm_controller', 'gripper_controller',
                    'profile_controller']
@@ -107,5 +107,7 @@ def generate_launch_description():
         DeclareLaunchArgument('lidar_port', default_value='/dev/ttyUSB0'),
         DeclareLaunchArgument('stereo', default_value='false', description='D435 infra pair on, emitter off'),
         DeclareLaunchArgument('stow', default_value='true', description='move the arm to stow once the controllers are up'),
+        DeclareLaunchArgument('use_sim_time', default_value='true',
+                              description="mode:=virtual only: Isaac's /clock; false for the board without Isaac"),
         OpaqueFunction(function=start),
     ])

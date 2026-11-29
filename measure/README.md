@@ -15,8 +15,8 @@ ros2 launch turtlebot_bringup robot.launch.py
 | --- | --- | --- | --- | --- |
 | 1 | 카메라 intrinsic (fx, fy, cx, cy) | `sim/build_robot.py` `CAMERAS` (반영) | 606.29, 605.92, 323.38, 240.73 (640×480, distortion 0) | 2026-11-29 |
 | 3 | Gear friction (joint1–4 Coulomb, viscous) | `sim/build_robot.py` `ARM_FRICTION` (미반영, 11 참고) | Coulomb joint2 0.104, joint3 0.119 N·m. joint1·4는 분해능(약 0.002 N·m) 아래. viscous는 음수로 나와 0 | 2026-11-29 |
-| 4 | 명령–반응 지연, image–joint stamp 차이 | 가상 OpenCR 지연, 카메라 publish 시각 (미반영: 설정 없음) | 100 Hz에서 팔 step 66–121 ms, 바퀴(띄움) 66–81 ms (50 Hz 때 107–154). 가상 board는 팔 22–30, 바퀴 17–23 ms. camera image가 joint보다 35 ms 늦게 도착 | 2026-11-29 |
-| 5 | 서보 bus 주기 | 가상 OpenCR 주기 | 펌웨어 패치 후 10 ms (read 주기와 같음, 더 세밀하게는 못 잼). USB 왕복 1회 약 2 ms | 2026-11-29 |
+| 4 | 명령–반응 지연, image–joint stamp 차이 | 가상 OpenCR 지연, 카메라 publish 시각 (미반영: 설정 없음) | 100 Hz에서 팔 step 66–121 ms, 바퀴(띄움) 66–81 ms (50 Hz 때 107–154). 로봇 쪽(controller reference → 관절)만 보면 팔 raw 14 ms, step 55 ms 평균이고, sim(sim 시간, GUI)은 19 / 52 ms. Pi bringup은 step이 13 ms 더 길다. camera image가 joint보다 35 ms(Pi 58 ms) 늦게 도착 | 2026-11-29 |
+| 5 | 서보 bus 주기 | 가상 OpenCR 주기 (반영) | 펌웨어 패치 후 10 ms (read 주기와 같음, 더 세밀하게는 못 잼). USB 왕복 1회 약 2 ms. sim도 10 ms | 2026-11-29 |
 | 6 | Stiffness, damping, armature | `ARM_STIFFNESS`, `ARM_DAMPING`, `ARM_ARMATURE`, `WHEEL_ARMATURE` (반영, Isaac 확인: `reports/2026-11-29 sim arm calibration.md`) | stiffness 약 20 N·m/rad (sim 18.9와 일치). damping 1.04, armature 0.0055 kg·m² (바퀴 0.0020): raw step 16개에 sim drive와 같은 마찰 없는 1자유도 모델을 맞춘 값, 위치 rms 0.10–0.42° (마찰 0.104/0.119를 넣고 맞춘 이전 0.90 / 0.0135는 이 모델에서 0.13–0.50°). raw step peak 시각 joint1 0.38–0.62, joint2 0.22–0.24, joint3 0.19–0.22, joint4 0.25–0.33 s, overshoot 7.6·10–14·0.6–1.4·0–1.6 % | 2026-11-29 |
 | 7 | 바퀴 반지름, track 폭 | `model/turtlebot.urdf`, `controllers.yaml` | | |
 | 8 | 바닥 마찰, caster 저항 | `MATERIALS` | | |
@@ -26,7 +26,7 @@ IMU 가속도 offset: 펌웨어는 gyro만 보정한다. 정지 |acc|가 10.44 m
 
 그 밖에 잰 것: stow 정지 오차 joint3 +0.4–1.1°. 빠른 step(0.3 rad/0.1 s)은 몸체를 흔들어 0.5 s로 바꿨고, profile을 끈 raw joint2는 몸체에 최대 7.8 m/s² 순간 충격을 준다(backlash로 추정).
 
-## 한 번에 재기 (1, 3–6)
+## 한 번에 재기 (1, 3–6, 11)
 
 `scripts/run.py`가 rosbag을 녹화하면서 팔이나 바퀴를 정해진 순서로 움직인다. 팔과 바퀴는 따로 돌린다.
 
@@ -59,7 +59,7 @@ python3 measure/scripts/run.py stiction
 
 카메라 `camera_info`도 같이 녹화해 intrinsic과 image–joint stamp 차이(4)를 낸다. 영상은 크기 때문에 녹화하지 않는다.
 
-Isaac 가상 봇에서 잴 때는 `--sim-time`을 붙인다. `mode:=virtual`은 Isaac의 물리 시간(`/clock`)으로 돌기 때문에, run.py의 구간·대기·bag도 같은 시간을 써야 한다. 이렇게 하면 Isaac이 GUI나 카메라 때문에 실시간보다 느려도 결과가 같다. `--no-camera`는 `camera_info`를 빼고 녹화한다.
+Isaac 가상 봇에서 잴 때는 `--sim-time`을 붙인다(`ROS_DOMAIN_ID`는 bringup과 같게). 실물과 비교한 결과는 `reports/`에 둔다. `mode:=virtual`은 Isaac의 물리 시간(`/clock`)으로 돌기 때문에, run.py의 구간·대기·bag도 같은 시간을 써야 한다. 이렇게 하면 Isaac이 GUI나 카메라 때문에 실시간보다 느려도 결과가 같다. `--no-camera`는 `camera_info`를 빼고 녹화한다.
 
 결과는 화면에 출력되고 그 run 폴더의 `summary.json`에 남는다.
 
@@ -74,7 +74,7 @@ python3 measure/scripts/analyze.py measure/bags/<yyyy-mm-dd_HHMMSS>_<arm|wheel|s
 - `link`: 녹화 구간 안 `/rosout`의 controller_manager `Overrun detected` 수(100 Hz 주기를 놓친 횟수)와 plugin의 `in a row` WARN 수(OpenCR read 실패).
 - 지연: `delay`는 명령 시각(run.py 컴퓨터)부터 관절이 2 tick 움직일 때까지, `robot`은 controller reference가 2 tick 움직인 시각부터라 로봇 시계만 쓴다. bringup을 Pi에서 돌리면 `robot`을 본다. 바퀴 지연은 `cmd_vel` header stamp부터다.
 - `peak`는 overshoot가 없으면 빠지고, 구간 끝 0.25 s 안까지 band 밖이면 `not settled`다. 정지 gyro가 대부분 0인 것은 펌웨어 deadband라 noise가 아니다.
-- 구간 시각은 run.py를 돌린 컴퓨터의 시계다. bringup을 다른 컴퓨터(Pi)에서 돌리면 시계 차이만큼 구간이 어긋난다(Pi는 10 ms 안으로 맞았다).
+- 구간 시각은 run.py를 돌린 컴퓨터의 시계다(`--sim-time`이면 `/clock`). bringup을 다른 컴퓨터(Pi)에서 돌리면 시계 차이만큼 구간이 어긋난다(Pi는 10 ms 안으로 맞았다).
 
 ## 줄자로 재기 (7, 8)
 

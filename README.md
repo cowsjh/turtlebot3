@@ -13,12 +13,14 @@ flowchart LR
     end
     subgraph ROS["ROS 2 topic"]
         T1["/cmd_vel · /odom · /imu<br/>/joint_states · arm/gripper controller"]
-        T2["/scan · /camera/color/image_raw<br/>/camera/aligned_depth_to_color/image_raw · /tf_static"]
+        T2["/clock · /scan · /camera/color/image_raw<br/>/camera/aligned_depth_to_color/image_raw · /tf_static"]
     end
     OPENCR <-->|"PTY /tmp/vopencr<br/>DYNAMIXEL Protocol 2.0"| HW
     HW <--> T1
     SENS --> T2
 ```
+
+가상 봇은 Isaac의 물리 시간으로 돈다(`/clock`). 실물과 같은 부분(SBC 쪽 ROS 스택, OpenCR 펌웨어)은 그대로 쓰고, 실물의 하드웨어 자리(서보, IMU, LiDAR, D435)만 Isaac이 맡는다.
 
 ## 준비
 
@@ -70,7 +72,19 @@ headless로 실행:
 
 로그에 `[turtlebot.vopencr] board powered on`이 뜨고 약 8초 뒤 펌웨어 부팅이 끝난다.
 
-가상 봇은 Isaac의 물리 시간으로 돈다. 물리는 200 Hz, 앱 갱신 한 번에 10 ms씩 진행하고, `turtlebot.sensors`가 이 시간을 `/clock`으로 publish한다. 가상 OpenCR 펌웨어, `mode:=virtual` bringup(`use_sim_time`), LiDAR·카메라 stamp가 모두 이 시간을 쓴다. 그래서 GUI나 카메라 렌더링 때문에 Isaac이 실시간보다 느려져도 로봇 쪽 타이밍은 실물과 같다(느려진 만큼 전체가 천천히 돈다). 실제 속도는 `run_isaac.py`가 10초마다 찍는 `real-time factor`로 본다(headless 약 1.0, GUI 약 0.5). `mode:=virtual`에 붙는 노드(MoveIt, 직접 띄운 노드)도 `use_sim_time:=true`로 띄운다.
+### 시간
+
+| 무엇 | 쓰는 시간 |
+| --- | --- |
+| Isaac 물리 | 200 Hz, 앱 갱신 한 번에 10 ms (`sim/scene.usda`, `sim/run_isaac.py`) |
+| `/clock` | `turtlebot.sensors`가 물리 step마다 publish. Stop → Play에도 되돌아가지 않는다 |
+| 가상 OpenCR 펌웨어 | 물리 시간 (millis, 서보 profile, 10 ms 서보 read) |
+| `mode:=virtual` bringup, MoveIt | `use_sim_time` (controller_manager 100 Hz도 sim 시간 기준) |
+| LiDAR·카메라 stamp와 주기 | 물리 시간 (카메라는 30/40 ms가 번갈아 평균 30 Hz) |
+
+그래서 GUI나 카메라 렌더링 때문에 Isaac이 실시간보다 느려도 로봇 쪽 타이밍은 실물과 같다. 느려진 만큼 전체가 천천히 돌 뿐이다. 실제 속도는 `run_isaac.py`가 10초마다 찍는 `real-time factor`로 본다(이 노트북에서 headless 0.6–1.0, GUI 0.35–0.5). 실시간보다 빨라지지는 않는다.
+
+`mode:=virtual`에 붙이는 노드(MoveIt, 직접 띄운 노드, `ros2 bag record`)도 `use_sim_time:=true`로 띄운다. 그렇지 않으면 stamp와 시간 계산이 어긋난다.
 
 ## SBC 쪽 ROS 스택
 
@@ -80,7 +94,7 @@ source ros2_ws/install/setup.bash
 
 | `mode:=` | OpenCR | LiDAR·D435 |
 | --- | --- | --- |
-| `virtual` | Isaac 가상 보드 `/tmp/vopencr` | Isaac `turtlebot.sensors` |
+| `virtual` | Isaac 가상 보드 `/tmp/vopencr`, `use_sim_time` | Isaac `turtlebot.sensors` |
 | `hardware` (기본) | 실물 `/dev/ttyACM0` (`opencr_port:=`) | `coin_d4_driver` (`lidar_port:=`, 기본 `/dev/ttyUSB0`), `realsense2_camera` |
 | `mock` | 없음 (mock_components, IMU 없음) | 없음 |
 
@@ -182,13 +196,19 @@ ros2 action send_goal /gripper_controller/follow_joint_trajectory control_msgs/a
 
 ## 그 밖의 실행
 
-물리 없이 가상 OpenCR만 (서보가 setpoint를 바로 따라감):
+물리 없이 가상 OpenCR만 (서보가 setpoint를 바로 따라감). Isaac이 없으니 펌웨어는 실제 시계로 돌고 `/clock`이 없다:
 
 ```bash
 (cd exts/turtlebot.vopencr && python3 -m turtlebot.vopencr.native --port /tmp/vopencr)
 ```
 
-펌웨어 계약 테스트:
+이때 bringup은 `use_sim_time:=false`로 띄운다:
+
+```bash
+ros2 launch turtlebot_bringup robot.launch.py mode:=virtual use_sim_time:=false
+```
+
+펌웨어 계약 테스트 (2026-11-29 현재 부팅 중 ping 응답 문제로 실패한다, 이전부터 같은 상태):
 
 ```bash
 python3 exts/turtlebot.vopencr/tests/test_contract.py
@@ -217,3 +237,8 @@ firmware/flash.sh /dev/ttyACM0
 ```bash
 IMU_ACC_BIAS="262 -144 1058" firmware/flash.sh /dev/ttyACM0
 ```
+
+## 실측과 sim 보정
+
+- `measure/`: 실물에서 잰 값과 반영 위치, 측정 스크립트(`run.py`, `analyze.py`). [measure/README.md](measure/README.md)
+- `reports/`: 실물과 가상 봇 비교 보고서. 팔 보정은 [reports/2026-11-29 sim arm calibration.md](reports/2026-11-29%20sim%20arm%20calibration.md)
