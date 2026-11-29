@@ -26,7 +26,12 @@ ROOT = '/turtlebot3_manipulation'
 DEG = math.pi / 180  # USD angular drive gains are per degree
 
 # Robot physics values
-WHEEL_DAMPING = 2.0       # Nm.s/rad, velocity drive
+# Wheel servo (XM430-W210, velocity mode, the firmware's default PI gains): the velocity drive's damping is the P term,
+# fitted to the lifted real wheels' step response (measure/, 2026-11-29: 8 steps, dead time 35 ms, rms 4 % of the
+# target speed; the earlier 2.0 reached the speed in one step). The I term is the virtual OpenCR's
+# (WHEEL_I_STIFFNESS): an effort on the multi-turn wheel count, which a drive position target cannot follow across
+# the wrapped angle.
+WHEEL_DAMPING = 0.041     # Nm.s/rad
 WHEEL_MAX_FORCE = 3.0     # Nm, XM430-W210 stall torque ~3 Nm at 12 V (e-Manual)
 WHEEL_MAX_VEL = 462.0     # deg/s = 77 rpm no-load at 12 V (e-Manual)
 WHEEL_ARMATURE = 0.0020   # kg.m^2, ARM_ARMATURE scaled down by the gear ratio^2 (same motor, below)

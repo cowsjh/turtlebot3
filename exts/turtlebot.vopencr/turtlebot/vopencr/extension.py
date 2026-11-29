@@ -32,6 +32,14 @@ KT = 4.1 / 2.3  # Nm/A at the output shaft, XM430-W350 stall torque / stall curr
 # current or a heavy URDF; no scale here to tell which. The arm currents are scaled so /joint_states effort reads as on
 # the real robot (the physics keeps the URDF torque). ponytail: one factor for joint1-4; per joint if a policy uses it.
 CURRENT_READ = 0.74
+# Wheel servo velocity PI: the asset's velocity drive is the P term (sim/build_robot.py WHEEL_DAMPING); this is the I
+# term, a torque on the lag of the wheel's multi-turn angle behind the integral of the command. It keeps the commanded
+# speed under load and the robot still when the arm swings (sim/checks/wheels.py, 2026-11-30: 297 mm in 3 s at 0.1 m/s
+# on the floor, 1.9 mm of travel while the arm reaches out and back; without it the robot rolled). 0.05 Nm/rad: the
+# lifted wheel overshoots 5 % (0.1: 9 %, the real one none). An effort, not a drive position target: Isaac wraps the
+# wheel angle to +-pi, and a target across the wrap kicked the wheel to 1.8 x its speed once a turn.
+WHEEL_I_STIFFNESS = 0.05  # Nm/rad
+WHEEL_MAX_EFFORT = 3.0  # Nm, the drive's cap (XM430-W210 stall)
 SIM_TIME = '/turtlebot/sim_time'  # carb setting: physics time after the step in progress, read by turtlebot.sensors
 
 
@@ -64,6 +72,7 @@ class Plant:
         self.arm_q = None  # arm joint positions at the previous step, for the velocity
         self.torque = [1] * 7  # Torque Enable of the 7 servos as the drives have it (the asset starts holding)
         self.wheel_kd = body.get_dof_gains(dof_indices=self.wheel_dofs)[1].numpy()[0]
+        self.wheel_ref = None  # integral of the wheel velocity commands [rad, multi-turn]: the servo's I-term target
 
     def draw_bias(self):
         return self.rng.normal(0, self.gyro_bias_std, 3), self.rng.normal(0, self.acc_bias_std, 3)
@@ -71,17 +80,26 @@ class Plant:
     def servo_angles(self, pos):
         return [float(pos[i]) for i in self.ai[:4]] + [float(pos[self.ai[4]]) / GRIPPER_M_PER_RAD]
 
-    def apply(self, wheel_vel, servo_pos, torque):
+    def apply(self, wheel_vel, servo_pos, torque, dt):
         if list(torque) != self.torque:  # Torque Enable 0: no position hold, the arm sags
             self.torque = list(torque)
             on = np.array(self.torque, dtype=float) > 0
             # The damping stays: it stands in for the 353:1 gear train, which a powered-off arm has to back-drive
             # (without it joint1 swung to its limit). The wheels coast.
-            self.body.set_dof_gains(self.wheel_kd * 0, self.wheel_kd * on[:2], dof_indices=self.wheel_dofs,
-                                    update_default_gains=False)
+            self.body.set_dof_gains(0.0, self.wheel_kd * on[:2], dof_indices=self.wheel_dofs, update_default_gains=False)
             self.body.set_dof_gains(self.kp * on[2:], self.kd, dof_indices=self.arm_dofs, update_default_gains=False)
         self.step_target = self.arm_target  # this callback runs before the step: measure() sees the previous one
         self.arm_target = np.array(list(servo_pos[:4]) + [servo_pos[4] * GRIPPER_M_PER_RAD])
+        # Wheel servo velocity PI: the drive's velocity target (P) plus the I term on the multi-turn count. Torque
+        # off (or before the first state) the integral starts again from where the wheel is.
+        if self.wheel_ref is None or not all(self.torque[:2]):
+            self.wheel_ref = list(self.wheel_turns) if self.wheel_turns is not None else None
+        if self.wheel_ref is not None:
+            self.wheel_ref = [r + v * dt for r, v in zip(self.wheel_ref, wheel_vel)]
+            on = [bool(t) for t in self.torque[:2]]
+            effort = [float(np.clip(WHEEL_I_STIFFNESS * (r - t), -WHEEL_MAX_EFFORT, WHEEL_MAX_EFFORT)) * o
+                      for r, t, o in zip(self.wheel_ref, self.wheel_turns, on)]
+            self.body.set_dof_efforts(effort, dof_indices=self.wheel_dofs)
         self.body.set_dof_velocity_targets(list(wheel_vel), dof_indices=self.wheel_dofs)
         self.body.set_dof_position_targets(list(self.arm_target), dof_indices=self.arm_dofs)
 
@@ -166,7 +184,7 @@ class VirtualOpenCRExtension(omni.ext.IExt):
                     self.attach(key)
                 return
             wheels, servos, torque = self.board.targets()
-            self.plant.apply(wheels, servos, torque)
+            self.plant.apply(wheels, servos, torque, dt)
             self.board.set_state(**self.plant.measure(dt))
             self.board.set_time(t)
         except Exception as e:  # never break the physics loop

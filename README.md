@@ -82,7 +82,7 @@ headless로 실행:
 | `mode:=virtual` bringup, MoveIt | `use_sim_time` (controller_manager 100 Hz도 sim 시간 기준) |
 | LiDAR·카메라 stamp와 주기 | 물리 시간 (카메라는 30/40 ms가 번갈아 평균 30 Hz) |
 
-그래서 GUI나 카메라 렌더링 때문에 Isaac이 실시간보다 느려도 로봇 쪽 타이밍은 실물과 같다. 느려진 만큼 전체가 천천히 돌 뿐이다. 실제 속도는 `run_isaac.py`가 10초마다 찍는 `real-time factor`로 본다(이 노트북에서 headless 0.6–1.0, GUI 0.35–0.5). 실시간보다 빨라지지는 않는다.
+그래서 GUI나 카메라 렌더링 때문에 Isaac이 실시간보다 느려도 로봇 쪽 타이밍은 실물과 같다. 느려진 만큼 전체가 천천히 돌 뿐이다. 실제 속도는 `run_isaac.py`가 10초마다 찍는 `real-time factor`로 본다. 기본은 실시간을 넘지 않고, `--fast`를 주면 상한 없이 돈다. 이 노트북(RTX 5060 8 GB)에서 상한 없이 잰 값: headless 1.15배, 카메라를 구독하면 0.78배, GUI 0.49배다. LiDAR와 카메라는 누가 구독할 때만 렌더링한다(LiDAR만으로 headless 속도의 약 30%). GUI는 뷰포트를 그리는 비용이라 뷰포트 해상도를 낮춰도 0.6배 정도에 그친다.
 
 `mode:=virtual`에 붙이는 노드(MoveIt, 직접 띄운 노드, `ros2 bag record`)도 `use_sim_time:=true`로 띄운다. 그렇지 않으면 stamp와 시간 계산이 어긋난다.
 
@@ -211,6 +211,14 @@ ros2 action send_goal /gripper_controller/follow_joint_trajectory control_msgs/a
 ```bash
 ros2 launch turtlebot_bringup robot.launch.py mode:=virtual use_sim_time:=false
 ```
+
+sim 동작 점검 (headless, ROS 스택 없이 가상 OpenCR에 직접 붙는다. `source /opt/ros/lyrical/setup.bash` 뒤 `~/IsaacSim_venv/bin/python`으로 실행):
+
+| 스크립트 | 확인하는 것 |
+| --- | --- |
+| `sim/checks/board.py` | Stop → Play 뒤 목표 자세와 바퀴 encoder 유지, torque off/on |
+| `sim/checks/grasp.py` | 3 cm 큐브를 잡아 50 mm 들고 5초 유지 (`CUBE_FRICTION=`) |
+| `sim/checks/wheels.py` | 팔을 움직일 때 제자리 유지, 0.1 m/s 응답과 3초 주행 거리 (`LIFT=1`: 바퀴 띄움) |
 
 펌웨어 계약 테스트:
 

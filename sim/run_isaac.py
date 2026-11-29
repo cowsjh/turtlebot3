@@ -15,6 +15,8 @@ HERE = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser()
 parser.add_argument('--scene', type=Path, default=HERE / 'scene.usda')
 parser.add_argument('--headless', action='store_true')
+parser.add_argument('--fast', action='store_true',
+                    help='no real-time cap: the robot side runs on /clock, so a run (data collection) can go faster')
 args = parser.parse_args()
 
 from isaacsim import SimulationApp  # noqa: E402
@@ -39,13 +41,16 @@ try:
     RenderingManager.set_dt(0.01)
     timeline = omni.timeline.get_timeline_interface()
     timeline.play()
+    import carb.settings
+    settings = carb.settings.get_settings()
     t_wall = time.monotonic()
     t_log = (0.0, 0.0)
     while app.is_running():
         app.update()
-        sim_t, wall_t = timeline.get_current_time(), time.monotonic() - t_wall
+        # the board clock (turtlebot.vopencr): unlike the timeline's time it does not go back on Stop -> Play
+        sim_t, wall_t = float(settings.get('/turtlebot/sim_time') or 0.0), time.monotonic() - t_wall
         ahead = sim_t - wall_t
-        if ahead > 0:  # at most real time: the robot runs on physics time, but people watch on the wall clock
+        if ahead > 0 and not args.fast:  # at most real time by default: people watch on the wall clock
             time.sleep(ahead)
         if wall_t - t_log[1] >= 10.0:  # below 1.0 the whole robot side (on /clock) runs that much slower
             print(f'[run_isaac] real-time factor {(sim_t - t_log[0]) / (wall_t - t_log[1]):.2f}', flush=True)

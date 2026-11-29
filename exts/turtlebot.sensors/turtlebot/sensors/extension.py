@@ -133,13 +133,15 @@ class Camera:
 
 
 class Lidar:
-    """RTX LiDAR -> LaserScan as coin_d4_driver publishes it: angle 0..2pi CCW, one bin per firing, 0 = no return."""
+    """RTX LiDAR -> LaserScan as coin_d4_driver publishes it: angle 0..2pi CCW, one bin per firing, 0 = no return.
+    Renders only while someone subscribes, like the cameras: the RTX LiDAR alone takes ~30 % of a headless run
+    (uncapped 0.80 x real time with it, 1.13 without; 2026-11-30)."""
 
     def __init__(self, prim, node, LaserScan, qos):
-        from isaacsim.sensors.experimental.rtx import LidarSensor, parse_generic_model_output_data
+        from isaacsim.sensors.experimental.rtx import parse_generic_model_output_data
         self.node, self.parse, self.LaserScan = node, parse_generic_model_output_data, LaserScan
-        self.frame = prim.GetParent().GetName()
-        self.sensor = LidarSensor(str(prim.GetPath()), annotators=['generic-model-output'])
+        self.frame, self.path = prim.GetParent().GetName(), str(prim.GetPath())
+        self.sensor, self.last_sub = None, -1e9
         rate = prim.GetAttribute('omni:sensor:Core:scanRateBaseHz').Get()
         self.bins = int(prim.GetAttribute('omni:sensor:Core:patternFiringRateHz').Get() // rate)
         self.scan_time = 1.0 / rate
@@ -148,7 +150,20 @@ class Lidar:
         self.pubs = [node.create_publisher(LaserScan, t, qos) for t in prim.GetAttribute('ros:topics').Get()]
         self.last, self.last_pub = None, 0.0
 
+    def render(self, on):
+        from isaacsim.sensors.experimental.rtx import LidarSensor
+        if on and self.sensor is None:
+            self.sensor = LidarSensor(self.path, annotators=['generic-model-output'])
+        elif not on and self.sensor is not None:
+            self.sensor._invalidate_sensor()  # ponytail: Isaac 6.2 has no public release; drops the render product
+            self.sensor = None
+
     def publish(self, now, stamp):
+        if any(p.get_subscription_count() for p in self.pubs):
+            self.last_sub = now
+        self.render(now - self.last_sub < 2.0)
+        if self.sensor is None:
+            return
         data, _ = self.sensor.get_data('generic-model-output')
         g = self.parse(data) if data is not None else None
         fresh = g is not None and g.numElements > 0 and g.timestampNs != self.last
@@ -170,7 +185,7 @@ class Lidar:
             p.publish(msg)
 
     def close(self):
-        self.sensor = None
+        self.render(False)
         for p in self.pubs:
             self.node.destroy_publisher(p)
 
