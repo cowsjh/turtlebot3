@@ -39,6 +39,12 @@
     <xacro:joint name="gripper_left_joint" command="position"/>
     <!-- mimics gripper_left_joint -->
     <xacro:joint name="gripper_right_joint" command=""/>
+    <!-- Profile Acceleration / Velocity of joint1-4 at run time (profile_controller; measure/scripts/run.py turns the
+         profile off for the raw step); a value below 0 goes back to joints_profile_* -->
+    <gpio name="arm_profile">
+      <command_interface name="acceleration"/>
+      <command_interface name="velocity"/>
+    </gpio>
     <sensor name="imu">
       <state_interface name="orientation.x"/>
       <state_interface name="orientation.y"/>

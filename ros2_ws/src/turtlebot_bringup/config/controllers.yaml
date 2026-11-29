@@ -1,6 +1,10 @@
 controller_manager:
   ros__parameters:
-    update_rate: 50
+    update_rate: 100
+    # Off: the limiter throws when a joint is already outside its URDF range, which a powered-off arm resting on the
+    # chassis is (joint2 about -2.07 rad, limit -1.79), and then no controller takes the stow move. Commands are not
+    # clamped to the URDF limits any more: MoveIt plans inside them, hand-written trajectories must.
+    enforce_command_limits: false
     joint_state_broadcaster:
       type: joint_state_broadcaster/JointStateBroadcaster
     diff_drive_controller:
@@ -11,6 +15,8 @@ controller_manager:
       type: joint_trajectory_controller/JointTrajectoryController
     gripper_controller:
       type: joint_trajectory_controller/JointTrajectoryController
+    profile_controller:
+      type: forward_command_controller/MultiInterfaceForwardCommandController
 
 diff_drive_controller:
   ros__parameters:
@@ -29,6 +35,10 @@ diff_drive_controller:
     angular.z.min_velocity: -1.82
     pose_covariance_diagonal: [0.001, 0.001, 0.001, 0.001, 0.001, 0.01]
     twist_covariance_diagonal: [0.001, 0.001, 0.001, 0.001, 0.001, 0.01]
+profile_controller:
+  ros__parameters:
+    joint: arm_profile
+    interface_names: [acceleration, velocity]
 imu_broadcaster:
   ros__parameters:
     frame_id: imu_link

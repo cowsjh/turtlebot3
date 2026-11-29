@@ -88,6 +88,8 @@ Isaac 가상 봇:
 ros2 launch turtlebot_bringup robot.launch.py mode:=virtual
 ```
 
+controller가 올라오면 팔이 5초 동안 stow로 간다(`stow:=false`면 그대로 둔다). bringup을 꺼도 서보 torque는 유지되고 바퀴만 멈춘다. torque는 12 V 스위치로 끈다.
+
 실물 로봇 (`stereo:=true`: D435 infra 1·2 켜고 emitter 끔):
 
 ```bash

@@ -2,11 +2,14 @@
 mode:=virtual is the same OpenCR path against the virtual board of Isaac (/tmp/vopencr; Isaac publishes the LiDAR
 and camera itself); mode:=mock replaces the board with mock_components (no hardware, no IMU)."""
 from pathlib import Path
+from xml.dom import minidom
 
 import xacro
 from ament_index_python.packages import get_package_share_directory as share
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, OpaqueFunction, \
+    RegisterEventHandler
+from launch.event_handlers import OnProcessExit
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -32,6 +35,15 @@ def chain_up(link, parent_of):
         yield link
 
 
+def stow_goal(seconds=5):
+    """FollowJointTrajectory goal to the SRDF group_state "stow" (the start pose of the Isaac asset)."""
+    srdf = minidom.parse(str(Path(share('turtlebot_bringup')) / 'config/turtlebot.srdf'))
+    state = next(g for g in srdf.getElementsByTagName('group_state') if g.getAttribute('name') == 'stow')
+    joints = {j.getAttribute('name'): j.getAttribute('value') for j in state.getElementsByTagName('joint')}
+    return (f"{{trajectory: {{joint_names: [{', '.join(joints)}], "
+            f"points: [{{positions: [{', '.join(joints.values())}], time_from_start: {{sec: {seconds}}}}}]}}}}")
+
+
 def start(context):
     def arg(name):
         return LaunchConfiguration(name).perform(context)
@@ -45,19 +57,25 @@ def start(context):
         drop_driver_frames(model)
     model = model.toxml()
     controllers_yaml = str(Path(share('turtlebot_bringup')) / 'config/controllers.yaml')
-    controllers = ['joint_state_broadcaster', 'diff_drive_controller', 'arm_controller', 'gripper_controller']
+    controllers = ['joint_state_broadcaster', 'diff_drive_controller', 'arm_controller', 'gripper_controller',
+                   'profile_controller']
     if mode != 'mock':
         controllers.append('imu_broadcaster')
     nodes = [
         Node(package='robot_state_publisher', executable='robot_state_publisher',
              parameters=[{'robot_description': ParameterValue(model, value_type=str)}]),
         Node(package='controller_manager', executable='ros2_control_node', parameters=[controllers_yaml]),
-        Node(package='controller_manager', executable='spawner',
-             arguments=[*controllers, '--param-file', controllers_yaml, '--activate-as-group', '--switch-timeout', '120',
-                        '--controller-ros-args',
-                        '-r /diff_drive_controller/cmd_vel:=/cmd_vel -r /diff_drive_controller/odom:=/odom '
-                        '-r /imu_broadcaster/imu:=/imu']),
+        spawner := Node(package='controller_manager', executable='spawner',
+                        arguments=[*controllers, '--param-file', controllers_yaml, '--activate-as-group',
+                                   '--switch-timeout', '120', '--controller-ros-args',
+                                   '-r /diff_drive_controller/cmd_vel:=/cmd_vel -r /diff_drive_controller/odom:=/odom '
+                                   '-r /imu_broadcaster/imu:=/imu']),
     ]
+    if arg('stow').lower() == 'true':
+        # once the controllers are up: the arm goes to stow over 5 s (the stack starts by holding the present pose)
+        nodes.append(RegisterEventHandler(OnProcessExit(target_action=spawner, on_exit=[ExecuteProcess(
+            cmd=['timeout', '30', 'ros2', 'action', 'send_goal', '/arm_controller/follow_joint_trajectory',
+                 'control_msgs/action/FollowJointTrajectory', stow_goal()], output='screen')])))
     if mode == 'hardware':
         stereo = arg('stereo').lower() == 'true'
         nodes += [
@@ -86,5 +104,6 @@ def generate_launch_description():
                               description='empty: /dev/ttyACM0, or /tmp/vopencr for mode:=virtual'),
         DeclareLaunchArgument('lidar_port', default_value='/dev/ttyUSB0'),
         DeclareLaunchArgument('stereo', default_value='false', description='D435 infra pair on, emitter off'),
+        DeclareLaunchArgument('stow', default_value='true', description='move the arm to stow once the controllers are up'),
         OpaqueFunction(function=start),
     ])

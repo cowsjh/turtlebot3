@@ -2,6 +2,7 @@
 // device (ID 200) whose control table carries the wheels, the arm and gripper servos and the IMU: one read of the
 // whole table per cycle, then the wheel and joint goals. The same code drives the real board (/dev/ttyACM0) and the
 // virtual one (exts/turtlebot.vopencr on /tmp/vopencr).
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -33,6 +34,8 @@ constexpr uint16_t WHEEL_CURRENT = 120, WHEEL_VELOCITY = 128, WHEEL_POSITION = 1
 constexpr uint16_t CONNECT_WHEELS = 148, TORQUE_WHEELS = 149, CMD_VEL = 150;  // int32 x6: linear xyz, angular xyz
 constexpr uint16_t TORQUE_JOINTS = 199, GOAL_POSITION = 200;  // int32 x5: joint1-4, gripper
 constexpr uint16_t GOAL_POSITION_WRITE_JOINTS = 220, GOAL_POSITION_WRITE_GRIPPER = 221;
+static_assert(GOAL_POSITION_WRITE_JOINTS == GOAL_POSITION + 20 && GOAL_POSITION_WRITE_GRIPPER == GOAL_POSITION + 21,
+  "write() sends the goals and both write flags as one block");
 constexpr uint16_t PRESENT_POSITION = 224, PRESENT_VELOCITY = 244;  // int32 x5
 constexpr uint16_t PRESENT_CURRENT = 264;  // int16 x5
 constexpr uint16_t PROFILE_ACCELERATION = 284, PROFILE_ACCELERATION_WRITE = 304;  // write flags: joints, gripper
@@ -47,10 +50,10 @@ constexpr double CURRENT_UNIT = 0.00269;  // 2.69 mA -> A
 constexpr double GRIPPER_M_PER_RAD = -0.015;  // gripper servo angle -> finger travel
 constexpr int16_t GRIPPER_GOAL_CURRENT = 80;
 constexpr double WHEEL_RADIUS = 0.033, WHEEL_SEPARATION = 0.287;  // the firmware's Waffle Pi values
-// Failed cycles in a row before the hardware reports ERROR (100 ms at the 50 Hz update rate). An ERROR makes the
-// controller manager deactivate the hardware, which turns the torque off and drops the arm, so one lost USB packet
-// must not end the run. The firmware stops the wheels by itself after 500 ms without a heartbeat.
-constexpr int MAX_MISSES = 5;
+// Failed cycles in a row before the hardware reports ERROR (100 ms at the 100 Hz update rate). An ERROR makes the
+// controller manager deactivate the hardware and stop every controller, so one lost USB packet must not end the run.
+// The firmware stops the wheels by itself after 500 ms without a heartbeat.
+constexpr int MAX_MISSES = 10;
 
 const std::array<const char *, 4> ARM = {"joint1", "joint2", "joint3", "joint4"};
 const rclcpp::Logger LOG = rclcpp::get_logger("turtlebot_hardware");
@@ -117,15 +120,17 @@ public:
     set_command("gripper_left_joint/position", present_gripper());
     set_command("wheel_left_joint/velocity", 0.0);
     set_command("wheel_right_joint/velocity", 0.0);
+    sent_ = false;
     if (write(rclcpp::Time(), rclcpp::Duration(0, 0)) != return_type::OK ||
       !write<uint8_t>(TORQUE_JOINTS, 1) || !write<uint8_t>(TORQUE_WHEELS, 1))
     {
-      torque_off();
+      stop_wheels();
       return CallbackReturn::ERROR;
     }
     active_ = true;
     read_misses_ = write_misses_ = 0;
     heartbeat();
+    arm_profile_ = {profile_[0], profile_[1]};
     write_five(PROFILE_ACCELERATION, profile_[0], profile_[2]);
     write<uint8_t>(PROFILE_ACCELERATION_WRITE, 1);
     write<uint8_t>(PROFILE_ACCELERATION_WRITE + 1, 1);
@@ -138,12 +143,15 @@ public:
     return CallbackReturn::SUCCESS;
   }
 
+  // Stopping the stack (or an ERROR) only stops the wheels: the servos keep their torque and hold the last goal, so
+  // the arm does not drop. The firmware also stops the wheels by itself 500 ms after the last heartbeat. The torque
+  // goes off with the 12 V switch.
   CallbackReturn on_deactivate(const rclcpp_lifecycle::State &) override
   {
     if (active_) {
-      torque_off();
+      stop_wheels();
       active_ = false;
-      RCLCPP_INFO(LOG, "torque off");
+      RCLCPP_INFO(LOG, "wheels stopped, arm holds its pose");
     }
     return CallbackReturn::SUCCESS;
   }
@@ -200,12 +208,30 @@ public:
       goal[i] = to_tick(get_command(std::string(ARM[i]) + "/position"));
     }
     goal[4] = to_tick(get_command("gripper_left_joint/position") / GRIPPER_M_PER_RAD);
-    const bool ok = write_bytes(CMD_VEL, twist.data(), sizeof(twist)) &&
-      write_bytes(GOAL_POSITION, goal.data(), sizeof(goal)) &&
-      write<uint8_t>(GOAL_POSITION_WRITE_JOINTS, 1) && write<uint8_t>(GOAL_POSITION_WRITE_GRIPPER, 1);
+    // Only changes go to the board: every goal write makes the firmware write the servos (a sync write for the
+    // joints, a single write for the gripper) inside its loop, and a resting robot needs none. The goals and their
+    // two write flags are one write; a flag of 0 leaves that part alone. The heartbeat still goes every cycle.
+    std::array<uint8_t, 22> block{};
+    std::memcpy(block.data(), goal.data(), sizeof(goal));
+    block[20] = !sent_ || !std::equal(goal.begin(), goal.end() - 1, sent_goal_.begin());  // 220: joints
+    block[21] = !sent_ || goal[4] != sent_goal_[4];  // 221: gripper
+    bool ok = true;
+    if (!sent_ || twist != sent_twist_) {
+      ok = write_bytes(CMD_VEL, twist.data(), sizeof(twist));
+    }
+    if (ok && (block[20] || block[21])) {
+      ok = write_bytes(GOAL_POSITION, block.data(), block.size());
+    }
+    if (ok) {
+      ok = write_arm_profile();
+    }
     if (!ok) {
+      sent_ = false;  // send everything again
       return tolerate(write_misses_, "cannot write the wheel and joint goals");
     }
+    sent_ = true;
+    sent_goal_ = goal;
+    sent_twist_ = twist;
     write_misses_ = 0;
     return return_type::OK;
   }
@@ -309,12 +335,30 @@ private:
     return write_bytes(address, values.data(), sizeof(values));
   }
   void heartbeat() {write<uint8_t>(HEARTBEAT, heartbeat_++);}
-  void torque_off()
+  // Profile Acceleration / Velocity of joint1-4 from the arm_profile gpio (profile_controller): NaN (nothing sent
+  // yet) keeps the present profile, a value below 0 means the hardware parameter. The gripper keeps its own.
+  bool write_arm_profile()
   {
-    write_bytes(CMD_VEL, std::array<int32_t, 6>{}.data(), 24);
-    write<uint8_t>(TORQUE_WHEELS, 0);
-    write<uint8_t>(TORQUE_JOINTS, 0);
+    const double acceleration = get_command("arm_profile/acceleration");
+    const double velocity = get_command("arm_profile/velocity");
+    if (!std::isfinite(acceleration) || !std::isfinite(velocity)) {
+      return true;
+    }
+    const std::array<int, 2> profile = {acceleration < 0 ? profile_[0] : static_cast<int>(acceleration),
+      velocity < 0 ? profile_[1] : static_cast<int>(velocity)};
+    if (profile == arm_profile_) {
+      return true;
+    }
+    const bool ok = write_five(PROFILE_ACCELERATION, profile[0], profile_[2]) &&
+      write<uint8_t>(PROFILE_ACCELERATION_WRITE, 1) &&
+      write_five(PROFILE_VELOCITY, profile[1], profile_[3]) && write<uint8_t>(PROFILE_VELOCITY_WRITE, 1);
+    if (ok) {
+      arm_profile_ = profile;
+      RCLCPP_INFO(LOG, "arm profile: acceleration %d, velocity %d", profile[0], profile[1]);
+    }
+    return ok;
   }
+  void stop_wheels() {write_bytes(CMD_VEL, std::array<int32_t, 6>{}.data(), 24);}
 
   std::unique_ptr<dynamixel::PortHandler> port_;
   dynamixel::PacketHandler * packet_ = nullptr;  // a static singleton of the SDK
@@ -327,6 +371,10 @@ private:
   uint8_t heartbeat_ = 0;
   bool active_ = false;
   int read_misses_ = 0, write_misses_ = 0;
+  bool sent_ = false;  // sent_goal_ and sent_twist_ are on the board
+  std::array<int32_t, 5> sent_goal_{};
+  std::array<int32_t, 6> sent_twist_{};
+  std::array<int, 2> arm_profile_{};  // on the board: acceleration, velocity of joint1-4
 };
 
 }  // namespace turtlebot_hardware

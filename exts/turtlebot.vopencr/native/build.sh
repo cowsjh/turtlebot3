@@ -1,10 +1,13 @@
 #!/bin/bash
-# Build the virtual OpenCR: the vendored firmware + libraries (unmodified, checked against VENDOR.sha256)
-# linked with the host HAL into ../bin/libvopencr.so
+# Build the virtual OpenCR: the vendored firmware + libraries (unmodified, checked against VENDOR.sha256) with
+# turtlebot.patch applied (the same patch firmware/flash.sh puts on the real board), linked with the host HAL into
+# ../bin/libvopencr.so
 set -euo pipefail
 cd "$(dirname "$0")"
 (cd vendor && sha256sum --quiet -c ../VENDOR.sha256) || { echo "vendor sources differ from VENDOR.sha256" >&2; exit 1; }
-V=vendor
+V=$(mktemp -d); trap 'rm -rf "$V"' EXIT
+cp -r vendor/. "$V"
+patch -s -p1 -d "$V/turtlebot3_ros2" < turtlebot.patch
 INC="-Ihal -I$V/Dynamixel2Arduino/src -I$V/IMU -I$V/OLLO -I$V/RC100 -I$V/turtlebot3_ros2/src -I$V/turtlebot3_ros2/include"
 OUT=../bin/libvopencr.so
 mkdir -p ../bin

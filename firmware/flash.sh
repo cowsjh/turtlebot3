@@ -1,6 +1,6 @@
 #!/bin/bash
-# Build the real OpenCR firmware from the same vendored sources the virtual board compiles, minus the boot
-# melody (sensors.makeMelody(1) at the end of setup()) and the power-off beeps, and upload it with arduino-cli.
+# Build the real OpenCR firmware from the same vendored sources and turtlebot.patch the virtual board compiles, minus
+# the boot melody (sensors.makeMelody(1) at the end of setup()) and the power-off beeps, and upload it with arduino-cli.
 #   firmware/flash.sh [/dev/ttyACM0]      (close the Arduino IDE serial monitor first)
 # Needs arduino-cli with the OpenCR 1.5.3 board package (OpenCR:OpenCR:OpenCR).
 set -euo pipefail
@@ -10,6 +10,7 @@ VENDOR=$HERE/../exts/turtlebot.vopencr/native/vendor
 (cd "$VENDOR" && sha256sum --quiet -c ../VENDOR.sha256)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 cp -r "$VENDOR/turtlebot3_ros2" "$T/lib"
+patch -s -p1 -d "$T/lib" < "$VENDOR/../turtlebot.patch"  # 10 ms update, merged servo reads (also in the virtual board)
 F=$T/lib/src/turtlebot3/turtlebot3.cpp  # upstream file has CRLF line endings
 grep -q '^  sensors.makeMelody(1);' "$F"
 sed -i 's|^  sensors.makeMelody(1);|  // sensors.makeMelody(1);  (turtlebot: boot melody removed)|' "$F"
