@@ -29,20 +29,21 @@ DEG = math.pi / 180  # USD angular drive gains are per degree
 WHEEL_DAMPING = 2.0       # Nm.s/rad, velocity drive
 WHEEL_MAX_FORCE = 3.0     # Nm, XM430-W210 stall torque ~3 Nm at 12 V (e-Manual)
 WHEEL_MAX_VEL = 462.0     # deg/s = 77 rpm no-load at 12 V (e-Manual)
-WHEEL_ARMATURE = 0.0049   # kg.m^2, ARM_ARMATURE scaled down by the gear ratio^2 (same motor, below)
+WHEEL_ARMATURE = 0.0020   # kg.m^2, ARM_ARMATURE scaled down by the gear ratio^2 (same motor, below)
 # Arm (XM430-W350, position mode, the firmware leaves the default gains: Position P 800, I 0, D 0). The servo's P term
 # maps position error to PWM: KPP = 800/128 PWM per pulse, PWM 885 = stall torque 4.1 Nm at 12 V, 4096 pulses/rev, so
 # 6.25 * 4.1/885 / (2 pi/4096) = 18.9 Nm/rad, saturating at stall. Damping is the motor's back-EMF line (stall torque /
 # no-load speed 46 rpm). Static holds on the real arm give ~20 Nm/rad (measure/, 2026-11-29).
 ARM_STIFFNESS = 18.9      # Nm/rad
-ARM_DAMPING = 0.90        # Nm.s/rad; the back-EMF line 4.1 Nm / 4.82 rad/s = 0.85, fitted 0.897 (ARM_ARMATURE)
+ARM_DAMPING = 1.04        # Nm.s/rad; the back-EMF line 4.1 Nm / 4.82 rad/s = 0.85, fitted 1.044 (ARM_ARMATURE)
 ARM_MAX_FORCE = 4.1       # Nm
 # Reflected rotor inertia, fitted with ARM_DAMPING on the real arm (2026-11-29): 16 profile-off 0.1 rad steps of
-# measure/scripts/run.py arm, one shared value for joint1-4, a 1-DoF model of this drive (K 18.9, URDF link inertia,
-# the then ARM_FRICTION 0.104/0.119 Nm); position rms 0.13-0.48 deg (0.36-0.70 deg with the earlier 0.85 / 0.044). The W210 (wheels) and
+# measure/scripts/run.py arm, one shared value for joint1-4, a 1-DoF model of this drive (K 18.9, URDF link inertia, no
+# friction like ARM_FRICTION); position rms 0.10-0.42 deg (0.13-0.50 deg with the earlier 0.90 / 0.0135, fitted with
+# the then 0.104/0.119 Nm friction). The W210 (wheels) and
 # W350 (arm) share the motor, so the wheels' armature is this one / (353.5/212.6)^2 (gear ratios, e-Manual).
 # Gripper left out: through the 0.015 m/rad rack it would be ~200 kg of finger mass, and its damping is already tuned.
-ARM_ARMATURE = 0.0135      # kg.m^2
+ARM_ARMATURE = 0.0055      # kg.m^2
 # Gear friction (static, dynamic) in Nm per joint, none. Measured on the real arm (measure/, 2026-11-29): dynamic
 # 0.10-0.12 Nm and static 0.25 Nm under load (about 0.75 x the gravity torque) on joint2/3, ~0 on joint1/4. The real
 # gear friction holds the arm up (stow sag 0.43-1.14 deg vs 1.42 deg from gravity / stiffness), but PhysX joint friction
