@@ -32,6 +32,7 @@ KT = 4.1 / 2.3  # Nm/A at the output shaft, XM430-W350 stall torque / stall curr
 # current or a heavy URDF; no scale here to tell which. The arm currents are scaled so /joint_states effort reads as on
 # the real robot (the physics keeps the URDF torque). ponytail: one factor for joint1-4; per joint if a policy uses it.
 CURRENT_READ = 0.74
+SIM_TIME = '/turtlebot/sim_time'  # carb setting: physics time after the step in progress, read by turtlebot.sensors
 
 
 class Plant:
@@ -53,7 +54,7 @@ class Plant:
         self.wi = [names.index(n) for n in WHEELS]
         self.ai = [names.index(n) for n in ARM]
         self.wheel_dofs, self.arm_dofs = body.get_dof_indices(WHEELS), body.get_dof_indices(ARM)
-        self.wheel_raw, self.wheel_turns = None, [0.0, 0.0]  # multi-turn wheel encoder (Isaac wraps the angle)
+        self.wheel_raw, self.wheel_turns = None, None  # multi-turn wheel encoder (Isaac wraps the angle)
         # Servo Present Current = the implicit PD drive's effort / KT, recomputed from the gains (the tensor API only
         # reports applied efforts, not drive forces). ponytail: wheels report 0 A (the HAL takes arm currents only).
         kp, kd = body.get_dof_gains(dof_indices=self.arm_dofs)
@@ -61,6 +62,8 @@ class Plant:
         self.max_effort = body.get_dof_max_efforts(dof_indices=self.arm_dofs).numpy()[0]
         self.arm_target = self.step_target = None  # step_target: the target the last physics step ran on
         self.arm_q = None  # arm joint positions at the previous step, for the velocity
+        self.torque = [1] * 7  # Torque Enable of the 7 servos as the drives have it (the asset starts holding)
+        self.wheel_kd = body.get_dof_gains(dof_indices=self.wheel_dofs)[1].numpy()[0]
 
     def draw_bias(self):
         return self.rng.normal(0, self.gyro_bias_std, 3), self.rng.normal(0, self.acc_bias_std, 3)
@@ -68,7 +71,15 @@ class Plant:
     def servo_angles(self, pos):
         return [float(pos[i]) for i in self.ai[:4]] + [float(pos[self.ai[4]]) / GRIPPER_M_PER_RAD]
 
-    def apply(self, wheel_vel, servo_pos):
+    def apply(self, wheel_vel, servo_pos, torque):
+        if list(torque) != self.torque:  # Torque Enable 0: no position hold, the arm sags
+            self.torque = list(torque)
+            on = np.array(self.torque, dtype=float) > 0
+            # The damping stays: it stands in for the 353:1 gear train, which a powered-off arm has to back-drive
+            # (without it joint1 swung to its limit). The wheels coast.
+            self.body.set_dof_gains(self.wheel_kd * 0, self.wheel_kd * on[:2], dof_indices=self.wheel_dofs,
+                                    update_default_gains=False)
+            self.body.set_dof_gains(self.kp * on[2:], self.kd, dof_indices=self.arm_dofs, update_default_gains=False)
         self.step_target = self.arm_target  # this callback runs before the step: measure() sees the previous one
         self.arm_target = np.array(list(servo_pos[:4]) + [servo_pos[4] * GRIPPER_M_PER_RAD])
         self.body.set_dof_velocity_targets(list(wheel_vel), dof_indices=self.wheel_dofs)
@@ -81,7 +92,7 @@ class Plant:
         gyro = imu['angular_velocity'].astype(float) + self.bias[0] + self.rng.normal(0, self.gyro_std, 3)
         acc = imu['linear_acceleration'].astype(float) + self.bias[1] + self.rng.normal(0, self.acc_std, 3)
         raw = [float(pos[i]) for i in self.wi]
-        if self.wheel_raw is None:
+        if self.wheel_turns is None:
             self.wheel_turns = raw
         else:  # the servo counts every turn: add the step change, wrapped to (-pi, pi]
             self.wheel_turns = [t + (r - p0 + math.pi) % (2 * math.pi) - math.pi
@@ -96,6 +107,7 @@ class Plant:
         jv = [float(v) for v in qd]
         target = q if self.step_target is None else self.step_target
         effort = np.clip(self.kp * (target - q) - self.kd * qd, -self.max_effort, self.max_effort)
+        effort = effort * (np.array(self.torque[2:]) > 0)  # torque off: no current
         current = effort / KT
         current[:4] *= CURRENT_READ
         # Gripper: same N/A as the asset's force cap (build_robot.py GRIPPER_MAX_FORCE), so the cap reads as Goal Current
@@ -129,20 +141,23 @@ class VirtualOpenCRExtension(omni.ext.IExt):
         self.board, self.plant, self.last_time, self.imu_bias = None, None, -1.0, None
         # The stage is searched once per run (Play from Stop) and stage, not every physics step: a scene without the
         # robot costs nothing after the first step.
-        self.run, self.searched, self.not_ready = 0, None, 0
+        self.run, self.searched, self.not_ready, self.plant_turns = 0, None, 0, None
         # Physics time since the extension started, never reset (Stop -> Play keeps counting): the board's clock, so
-        # the firmware runs on sim time like the SBC with use_sim_time (/clock from turtlebot.sensors, same count).
+        # the firmware runs on sim time like the SBC with use_sim_time (turtlebot.sensors publishes it as /clock).
         self.sim_time = 0.0
+        carb.settings.get_settings().set_float(SIM_TIME, 0.0)
         self.timeline = omni.timeline.get_timeline_interface()
         self.sub = omni.physx.get_physx_interface().subscribe_physics_step_events(self.on_step)
         carb.log_info(f'[turtlebot.vopencr] waiting for Play, then powering the board on {self.port}')
 
     def on_step(self, dt):
         t, self.sim_time = self.sim_time, self.sim_time + dt  # this callback runs before the step: state at t
+        carb.settings.get_settings().set_float(SIM_TIME, self.sim_time)
         try:
             now = self.timeline.get_current_time()
             if now < self.last_time:  # Stop -> Play reset the stage: a new run
                 self.run += 1
+                self.plant_turns = self.plant.wheel_turns if self.plant is not None else self.plant_turns
                 self.plant = None
             self.last_time = now
             if self.plant is None:
@@ -150,8 +165,8 @@ class VirtualOpenCRExtension(omni.ext.IExt):
                 if key != self.searched:
                     self.attach(key)
                 return
-            wheels, servos, _ = self.board.targets()
-            self.plant.apply(wheels, servos)
+            wheels, servos, torque = self.board.targets()
+            self.plant.apply(wheels, servos, torque)
             self.board.set_state(**self.plant.measure(dt))
             self.board.set_time(t)
         except Exception as e:  # never break the physics loop
@@ -174,6 +189,8 @@ class VirtualOpenCRExtension(omni.ext.IExt):
         self.searched, self.not_ready = key, 0
         if plant is None:  # no robot in this stage: nothing to do until the next run or stage
             return
+        if self.plant_turns is not None:  # Stop -> Play: the servos' multi-turn counts do not jump back
+            plant.wheel_turns = state['wheel_pos'] = list(self.plant_turns)
         self.plant = plant
         if self.board is None:
             self.board = Board(self.port, state['joint_pos'])

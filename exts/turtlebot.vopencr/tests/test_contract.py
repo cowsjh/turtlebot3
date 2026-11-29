@@ -28,10 +28,13 @@ assert port.openPort() and port.setBaudRate(1000000)
 t0 = time.monotonic()
 while ph.ping(port, ID)[1] != COMM_SUCCESS:
     assert time.monotonic() - t0 < 15, 'no answer after 15 s'
+    time.sleep(0.2)  # each ping waits in the USB buffer until the firmware boots and answers it: few, not a flood
     port.clearPort()
 print(f'boot {time.monotonic() - t0:.2f} s')
-time.sleep(0.3)  # the board also answers the pings queued while it booted: drop them
-port.clearPort()
+while True:  # the board also answers the pings queued while it booted: drop them until the line is quiet
+    time.sleep(0.3)
+    if not port.readPort(4096):
+        break
 
 
 def read(addr, n):

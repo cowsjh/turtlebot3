@@ -73,10 +73,17 @@ def start(context):
                                    '-r /diff_drive_controller/cmd_vel:=/cmd_vel -r /diff_drive_controller/odom:=/odom '
                                    '-r /imu_broadcaster/imu:=/imu']),  # use_sim_time: the manager passes its own
     ]
+    if sim_time['use_sim_time']:
+        # With use_sim_time and no /clock every node here waits without an error: say so once.
+        nodes.append(ExecuteProcess(output='screen', cmd=['bash', '-c', (
+            'timeout 30 ros2 topic echo --once /clock rosgraph_msgs/msg/Clock > /dev/null || echo "[robot.launch] no '
+            '/clock after 30 s: start Isaac (sim/run_isaac.py) and Play, with turtlebot.sensors enabled (it needs the '
+            'Lyrical rclpy: source /opt/ros/lyrical/setup.bash before Isaac); the board alone needs use_sim_time:=false" >&2')]))
     if arg('stow').lower() == 'true':
-        # once the controllers are up: the arm goes to stow over 5 s (the stack starts by holding the present pose)
+        # once the controllers are up: the arm goes to stow over 5 s (the stack starts by holding the present pose).
+        # The limit is wall time: 120 s leaves room for a GUI Isaac running several times slower than real time.
         nodes.append(RegisterEventHandler(OnProcessExit(target_action=spawner, on_exit=[ExecuteProcess(
-            cmd=['timeout', '30', 'ros2', 'action', 'send_goal', '/arm_controller/follow_joint_trajectory',
+            cmd=['timeout', '120', 'ros2', 'action', 'send_goal', '/arm_controller/follow_joint_trajectory',
                  'control_msgs/action/FollowJointTrajectory', stow_goal()], output='screen')])))
     if mode == 'hardware':
         stereo = arg('stereo').lower() == 'true'

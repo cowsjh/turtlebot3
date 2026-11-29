@@ -77,7 +77,7 @@ headless로 실행:
 | 무엇 | 쓰는 시간 |
 | --- | --- |
 | Isaac 물리 | 200 Hz, 앱 갱신 한 번에 10 ms (`sim/scene.usda`, `sim/run_isaac.py`) |
-| `/clock` | `turtlebot.sensors`가 물리 step마다 publish. Stop → Play에도 되돌아가지 않는다 |
+| `/clock` | 가상 OpenCR의 보드 시계(물리 시간)를 `turtlebot.sensors`가 앱 갱신마다(10 ms) 센서 메시지 바로 앞에 publish. stamp가 `/clock`보다 앞서지 않는다. Stop → Play에도 되돌아가지 않는다 |
 | 가상 OpenCR 펌웨어 | 물리 시간 (millis, 서보 profile, 10 ms 서보 read) |
 | `mode:=virtual` bringup, MoveIt | `use_sim_time` (controller_manager 100 Hz도 sim 시간 기준) |
 | LiDAR·카메라 stamp와 주기 | 물리 시간 (카메라는 30/40 ms가 번갈아 평균 30 Hz) |
@@ -104,7 +104,11 @@ Isaac 가상 봇:
 ros2 launch turtlebot_bringup robot.launch.py mode:=virtual
 ```
 
-controller가 올라오면 팔이 5초 동안 stow로 간다(`stow:=false`면 그대로 둔다). bringup을 꺼도 서보 torque는 유지되고 바퀴만 멈춘다. torque는 12 V 스위치로 끈다.
+controller가 올라오면 팔이 5초 동안 stow로 간다(`stow:=false`면 그대로 둔다). bringup을 꺼도 서보 torque는 유지되고 바퀴만 멈춘다. torque는 12 V 스위치로 끈다. 가상 봇도 펌웨어가 서보 torque를 끄면 관절 drive가 풀려 팔이 처진다.
+
+Isaac을 Stop → Play하면 로봇은 처음 자세로 돌아가지만 보드는 켜진 채로 남는다. 서보는 ros2_control이 마지막으로 보낸 목표로 profile 속도로 돌아가고, 바퀴 encoder 값과 `/clock`은 이어진다. bringup을 다시 띄울 필요는 없다.
+
+`/clock`이 30초 안에 안 오면 launch가 원인을 출력한다(Isaac이 Play 중인지, `turtlebot.sensors`가 rclpy를 불러왔는지).
 
 실물 로봇 (`stereo:=true`: D435 infra 1·2 켜고 emitter 끔):
 
@@ -208,7 +212,7 @@ ros2 action send_goal /gripper_controller/follow_joint_trajectory control_msgs/a
 ros2 launch turtlebot_bringup robot.launch.py mode:=virtual use_sim_time:=false
 ```
 
-펌웨어 계약 테스트 (2026-11-29 현재 부팅 중 ping 응답 문제로 실패한다, 이전부터 같은 상태):
+펌웨어 계약 테스트:
 
 ```bash
 python3 exts/turtlebot.vopencr/tests/test_contract.py

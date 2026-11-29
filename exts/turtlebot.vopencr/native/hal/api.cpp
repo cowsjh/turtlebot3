@@ -121,16 +121,14 @@ VO_API void vo_set_state(const double *wheel_pos, const double *wheel_vel, const
 // Physics time [s] of the state just set: from here on the board's clock (millis, the servo profiles) follows it.
 VO_API void vo_set_time(double t) { sim::set_clock_us((int64_t)std::llround(t * 1e6)); }
 
-// The plant was reset under the board (simulator Stop -> Play): servos hold where the joints now are.
+// The plant was reset under the board (simulator Stop -> Play): the profiles restart from where the joints now are,
+// toward the goals the SBC last wrote, as a real servo does when the arm is moved by hand. Resetting the goals too
+// would leave ros2_control's commands (only changes are sent) and the board apart until the next command.
 VO_API void vo_resync(void) {
   std::lock_guard<std::mutex> lock(sim::mutex);
   for (auto &s : sim::servos) {
     s.setpoint_pos = s.present_pos;
     s.setpoint_vel = 0;
-    if (s.mode != 1) {
-      int32_t goal = (int32_t)std::lround(s.present_pos / (2 * M_PI / 4096)) + 2048;
-      memcpy(s.table + 116, &goal, 4);  // Goal Position
-    }
   }
 }
 

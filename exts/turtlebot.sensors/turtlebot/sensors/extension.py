@@ -2,7 +2,8 @@
 
 On Play it finds the prims with a ros:topics attribute (robot asset payloads/sensors.usda) and publishes them every
 render update with the Lyrical rclpy of the shell that started Isaac (source /opt/ros/lyrical/setup.bash first). It also
-publishes /clock, the physics time (one message per physics step, never reset by Stop -> Play), and stamps with it:
+publishes /clock, the physics time (the virtual OpenCR's board clock, setting /turtlebot/sim_time; never reset by
+Stop -> Play), once per update just before the sensor messages, and stamps them with it:
 the SBC side runs with use_sim_time (robot.launch.py mode:=virtual), as does the virtual OpenCR's firmware, so the
 robot keeps the real robot's timing however fast Isaac runs (GUI, cameras on).
 
@@ -177,7 +178,8 @@ class Lidar:
 class SensorDriversExtension(omni.ext.IExt):
     def on_startup(self, ext_id):
         self.node, self.drivers, self.searched, self.run, self.last_time = None, [], None, 0, -1.0
-        self.sim_time, self.physics_sub = 0.0, None  # same count as turtlebot.vopencr's board clock
+        self.sim_time, self.physics_sub = 0.0, None  # own count, for a stage without the virtual OpenCR
+        self.settings = carb.settings.get_settings()
         try:
             import rclpy
             import rclpy.signals
@@ -201,14 +203,12 @@ class SensorDriversExtension(omni.ext.IExt):
         return self.clock.clock
 
     def on_step(self, dt):
-        """Before each physics step: /clock = the time of the state the board reports during it."""
-        try:
-            if self.rclpy.ok():
-                self.stamp(self.sim_time)
-                self.clock_pub.publish(self.clock)
-        except Exception as e:
-            carb.log_error(f'[turtlebot.sensors] /clock: {e}')
         self.sim_time += dt
+
+    def now(self):
+        """Physics time after the last step: the virtual OpenCR's clock, so the board and /clock are one count."""
+        t = self.settings.get('/turtlebot/sim_time')
+        return float(t) if t is not None else self.sim_time
 
     def on_update(self, _):
         try:
@@ -221,8 +221,10 @@ class SensorDriversExtension(omni.ext.IExt):
             key = (omni.usd.get_context().get_stage_id(), self.run)
             if key != self.searched:
                 self.attach(key)
-            now = self.sim_time  # the rendered state is the one after the last physics step
+            now = self.now()  # the rendered state is the one after the last physics step
             stamp = type(self.clock.clock)(sec=int(now), nanosec=int(round((now % 1) * 1e9)) % 1000000000)
+            self.stamp(now)  # /clock first: no stamp is ever ahead of it
+            self.clock_pub.publish(self.clock)
             for d in self.drivers:
                 d.publish(now, stamp)
             for d in self.drivers:  # surface worker-thread errors here, where they are logged and detach
