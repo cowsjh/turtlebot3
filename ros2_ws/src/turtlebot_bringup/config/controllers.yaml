@@ -1,10 +1,10 @@
 controller_manager:
   ros__parameters:
     update_rate: 100
-    # Off: the limiter throws when a joint is already outside its URDF range, which a powered-off arm resting on the
-    # chassis is (joint2 about -2.07 rad, limit -1.79), and then no controller takes the stow move. Commands are not
-    # clamped to the URDF limits any more: MoveIt plans inside them, hand-written trajectories must.
-    enforce_command_limits: false
+    # Commands are clamped to the URDF joint limits. The limiter throws if a joint already sits outside them, so the
+    # URDF's joint2 lower bound is -2.1 rad, where the powered-off arm rests on the chassis (-2.07); MoveIt keeps
+    # -1.79 (joint_limits.yaml).
+    enforce_command_limits: true
     joint_state_broadcaster:
       type: joint_state_broadcaster/JointStateBroadcaster
     diff_drive_controller:
