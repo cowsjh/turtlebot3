@@ -42,10 +42,14 @@ class Camera:
         self.last, self.last_sub = 0.0, 0.0
         cam = UsdGeom.Camera(prim)
         f = cam.GetFocalLengthAttr().Get()
-        fx, fy = f * w / cam.GetHorizontalApertureAttr().Get(), f * h / cam.GetVerticalApertureAttr().Get()
-        self.k = [fx, 0.0, w / 2, 0.0, fy, h / 2, 0.0, 0.0, 1.0]
+        aw, ah = cam.GetHorizontalApertureAttr().Get(), cam.GetVerticalApertureAttr().Get()
+        fx, fy = f * w / aw, f * h / ah
+        # principal point: the image center moved by the aperture offset (in aperture units)
+        cx = w / 2 + (cam.GetHorizontalApertureOffsetAttr().Get() or 0.0) * w / aw
+        cy = h / 2 + (cam.GetVerticalApertureOffsetAttr().Get() or 0.0) * h / ah
+        self.k = [fx, 0.0, cx, 0.0, fy, cy, 0.0, 0.0, 1.0]
         tx = -fx * (prim.GetAttribute('ros:baseline_m').Get() or 0.0) if prim.HasAttribute('ros:baseline_m') else 0.0
-        self.p = [fx, 0.0, w / 2, tx, 0.0, fy, h / 2, 0.0, 0.0, 0.0, 1.0, 0.0]  # right stereo camera: Tx = -fx * B
+        self.p = [fx, 0.0, cx, tx, 0.0, fy, cy, 0.0, 0.0, 0.0, 1.0, 0.0]  # right stereo camera: Tx = -fx * B
         # depth noise sigma(z) = k * z^2 (stereo matching error), none if not authored
         self.depth_k = float(prim.GetAttribute('noise:depth_k_per_m').Get() or 0.0) if prim.HasAttribute('noise:depth_k_per_m') else 0.0
         self.rng = np.random.default_rng()

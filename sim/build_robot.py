@@ -33,7 +33,7 @@ WHEEL_ARMATURE = 0.016
 # Arm (XM430-W350, position mode, the firmware leaves the default gains: Position P 800, I 0, D 0). The servo's P term
 # maps position error to PWM: KPP = 800/128 PWM per pulse, PWM 885 = stall torque 4.1 Nm at 12 V, 4096 pulses/rev, so
 # 6.25 * 4.1/885 / (2 pi/4096) = 18.9 Nm/rad, saturating at stall. Damping is the motor's back-EMF line (stall torque /
-# no-load speed 46 rpm). ponytail: no gear friction, so the arm sags more than the real one under gravity.
+# no-load speed 46 rpm). Static holds on the real arm give ~20 Nm/rad (measure/, 2026-11-29).
 ARM_STIFFNESS = 18.9      # Nm/rad
 ARM_DAMPING = 0.85        # Nm.s/rad = 4.1 Nm / 4.82 rad/s
 ARM_MAX_FORCE = 4.1       # Nm
@@ -41,6 +41,10 @@ ARM_MAX_FORCE = 4.1       # Nm
 # (212.6:1 vs 353.5:1, e-Manual). ponytail: WHEEL_ARMATURE itself is unsourced; replace both once one is measured.
 # Gripper left out: through the 0.015 m/rad rack it would be ~200 kg of finger mass, and its damping is already tuned.
 ARM_ARMATURE = WHEEL_ARMATURE * (353.5 / 212.6) ** 2  # ~0.044 kg.m^2
+# Gear Coulomb friction (Nm), measured on the real arm (measure/scripts/run.py arm, two 100 Hz runs, 2026-11-29): half
+# the Present Current difference of the two sweep directions at the same angle, times Kt 1.78 Nm/A (approximate).
+# joint1 and joint4 are below the current resolution (~0.002 Nm), so none. Static = dynamic: stiction not measured.
+ARM_FRICTION = {'joint2': 0.104, 'joint3': 0.119}
 # Gripper (XM430-W350 on the rack, 0.015 m per rad; the plugin writes Goal Current 80 = 0.215 A, current-based position
 # mode set in the servo's EEPROM). Force cap = 0.215 A * 73.5 N/A per finger, from a grip test on another XM430-W350
 # gripper (2026-10-28); the datasheet route (1.78 Nm/A / 0.015 m) gave 25.6 N. Stiffness and damping are the arm's
@@ -63,7 +67,7 @@ BINDINGS = {'Geometry/base_footprint/caster_left_collision': 'caster_ball',
             'Geometry/base_footprint/wheel_right_link/wheel_right_collision': 'wheel_rubber'}
 
 # Sensors (payloads/sensors.usda), each under its URDF frame. Values from the datasheets; camera intrinsics are
-# typical D435 640x480 values. ponytail: replace fx with the real robot's /camera/*/camera_info.
+# the real D435's color camera_info at 640x480 (measure/, 2026-11-29).
 LIDAR = {  # LDS-03: 360 deg, 10 Hz, 4 kHz sampling (0.9 deg, 400 points), 0.05-12 m, +-20 mm
     'omni:sensor:tickRate': ('Float', 10.0), 'omni:sensor:Core:scanType': ('Token', 'ROTARY'),
     'omni:sensor:Core:scanRateBaseHz': ('UInt', 10), 'omni:sensor:Core:patternFiringRateHz': ('UInt', 4000),
@@ -83,12 +87,12 @@ LIDAR_TOPICS = ['/scan']  # range noise: rangeAccuracyM above (RTX applies it, m
 # error of the IR pair (also for the aligned depth, a reprojection of the same measurement); 0.08 px is a typical
 # RealSense subpixel RMS, fx_IR = 385 px, baseline 50 mm. Holes and IR texture effects are not modelled.
 DEPTH_NOISE = {'noise:depth_k_per_m': ('Float', 0.08 / (385.0 * 0.05))}
-# frame: (fx = fy in px at 640x480, [(topic, encoding, frame_id or None = this frame)], extra attributes). One camera
+# frame: ((fx, fy, cx, cy) in px at 640x480, [(topic, encoding, frame_id or None = this frame)], extra attributes). One camera
 # prim per D435: the color stream and the depth aligned to it (realsense2_camera's align_depth result) come from the
 # same render product. The raw depth (/camera/depth/image_rect_raw) is left out: it would need a second render product
 # at the depth frame, and nothing subscribes to it. Add camera_infra1/2_optical_frame entries (mono8, infra2 with
 # 'ros:baseline_m') for stereo cuVSLAM.
-CAMERAS = {'camera_color_optical_frame': (615.0, [('/camera/color/image_raw', 'rgb8', None),
+CAMERAS = {'camera_color_optical_frame': ((606.29, 605.92, 323.38, 240.73), [('/camera/color/image_raw', 'rgb8', None),
                                                   ('/camera/aligned_depth_to_color/image_raw', '16UC1', None)], DEPTH_NOISE)}
 CAMERA_PRIM = 'd435'  # the camera prim's name under its frame (what the viewport's camera list shows)
 CAMERA_SIZE, CAMERA_RATE, CAMERA_CLIP = (640, 480), 30.0, (0.1, 10.0)
@@ -150,13 +154,17 @@ def write_sensors(path):
     lidar.CreateAttribute('ros:topics', Sdf.ValueTypeNames.StringArray).Set(LIDAR_TOPICS)  # turtlebot.sensors
     w, h = CAMERA_SIZE
     # Camera frames are render viewpoints only: their TF comes from the URDF (robot_state_publisher, mode:=virtual)
-    for name, (fx, outputs, extra) in CAMERAS.items():
+    for name, ((fx, fy, cx, cy), outputs, extra) in CAMERAS.items():
         cam = UsdGeom.Camera.Define(st, frame(name).AppendChild(CAMERA_PRIM))
         cam.AddRotateXOp().Set(180.0)  # USD camera looks down -Z with +Y up; ROS optical frame is +Z forward, +Y down
         aperture = 20.955  # mm; any value works, focal length follows from fx
+        # pixel pitch aperture / w; principal point as an aperture offset (omni.sensors.nv.camera's calibration script)
+        focal = fx * aperture / w
         cam.CreateHorizontalApertureAttr(aperture)
-        cam.CreateVerticalApertureAttr(aperture * h / w)
-        cam.CreateFocalLengthAttr(fx * aperture / w)
+        cam.CreateVerticalApertureAttr(focal * h / fy)
+        cam.CreateFocalLengthAttr(focal)
+        cam.CreateHorizontalApertureOffsetAttr((cx - w / 2) * aperture / w)
+        cam.CreateVerticalApertureOffsetAttr((cy - h / 2) * focal / fy)
         cam.CreateClippingRangeAttr(Gf.Vec2f(*CAMERA_CLIP))
         prim = cam.GetPrim()  # turtlebot.sensors publishes these
         prim.CreateAttribute('ros:topics', Sdf.ValueTypeNames.StringArray).Set([t for t, _, _ in outputs])
@@ -230,7 +238,12 @@ try:
         px.CreateMaxJointVelocityAttr(WHEEL_MAX_VEL)
         px.CreateArmatureAttr(WHEEL_ARMATURE)
     for j in ('joint1', 'joint2', 'joint3', 'joint4'):
-        PhysxSchema.PhysxJointAPI.Apply(st.OverridePrim(f'{ROOT}/Physics/{j}')).CreateArmatureAttr(ARM_ARMATURE)
+        prim = st.OverridePrim(f'{ROOT}/Physics/{j}')
+        PhysxSchema.PhysxJointAPI.Apply(prim).CreateArmatureAttr(ARM_ARMATURE)
+        if j in ARM_FRICTION:  # per-axis joint friction, as isaacsim.robot_setup.sysid writes it
+            prim.ApplyAPI('PhysxJointAxisAPI', 'angular')
+            for attr in ('staticFrictionEffort', 'dynamicFrictionEffort'):
+                prim.CreateAttribute(f'physxJointAxis:angular:{attr}', Sdf.ValueTypeNames.Float).Set(ARM_FRICTION[j])
     for name, (_, _, combine) in MATERIALS.items():
         PhysxSchema.PhysxMaterialAPI.Apply(st.OverridePrim(f'{ROOT}/PhysicsMaterials/{name}')).CreateFrictionCombineModeAttr(combine)
     st.GetRootLayer().Save()
