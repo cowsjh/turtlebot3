@@ -1,0 +1,5 @@
+base moved [ 0.8  0.  -0. ] mm while the arm reached PRE
+joints [0.0, 0.802, -0.021, -0.706] base now [-1.425  2.625  0.   ] ee [-1.182  2.631  0.153] cube [-1.182  2.631  0.152] cube target [-1.058  2.634  0.294]
+at grasp: finger 15.0 mm, cube moved 0.0 mm
+closed: finger 5.2 mm (cube half-width 15 mm -> contact ~5.2 mm), gripper current 80 units (goal 80)
+friction 0.5: lifted 46.1 mm (arm +50 mm); hold 5 s drift [-0.15 -0.02 -0.  ] mm, velocity sd [0.03 0.05 0.01] mm/s; finger 5.2 mm, current 80

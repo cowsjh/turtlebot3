@@ -1,0 +1,2 @@
+lifted: arm out and back: body moved [0. 0. 0.] mm, wheel ticks [0 0]
+step 0.1 m/s: wheel speed every 10 ms [0.0, 0.0, 0.55, 1.03, 1.41, 1.75, 2.01, 2.25, 2.45, 2.59, 2.73, 2.83, 2.93, 3.0] (target 3.03), half at 50 ms after the write, mean of the last second 1.000 of the target; body travel 0 mm (3 s at 0.1 m/s = 300); peak 1.876 of the target at 2100 ms

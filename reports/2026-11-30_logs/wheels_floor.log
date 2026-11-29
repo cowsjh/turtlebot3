@@ -1,0 +1,2 @@
+floor: arm out and back: body moved [1.9 0.  0. ] mm, wheel ticks [45 47]
+step 0.1 m/s: wheel speed every 10 ms [0.0, 0.0, 0.31, 0.6, 0.86, 1.08, 1.29, 1.49, 1.63, 1.77, 1.92, 2.04, 2.13, 2.23] (target 3.03), half at 80 ms after the write, mean of the last second 1.001 of the target; body travel 297 mm (3 s at 0.1 m/s = 300); peak 1.005 of the target at 670 ms

@@ -62,6 +62,7 @@ def place_cube(at):
     friction.CreateStaticFrictionAttr(FRICTION)
     friction.CreateDynamicFrictionAttr(FRICTION)
     pedestal = UsdGeom.Cube.Define(stage, '/World/GraspTest/pedestal')
+    pedestal.CreateSizeAttr(1.0)  # USD's default cube is 2 m: scaled below to the pedestal's size
     top = at[2] - CUBE / 2 - 0.0005
     pedestal.AddTranslateOp().Set(Gf.Vec3d(at[0], at[1], top / 2))
     pedestal.AddScaleOp().Set(Gf.Vec3f(0.025, 0.025, top))  # thin: clear of the fingers

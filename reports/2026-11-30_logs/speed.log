@@ -1,0 +1,9 @@
+# sim seconds per wall second, headless or GUI, uncapped, 60 s (fast_probe), RTX 5060 Laptop 8 GB, 2026-11-30
+headless lidar_always 0.80
+headless lidar_off 1.13
+headless lidar_always+camera 0.54
+headless lidar_on_demand 1.15
+headless lidar_on_demand+scan 0.78
+gui viewport_1.0 0.49
+gui viewport_0.5 0.56
+gui viewport_0.25 0.59

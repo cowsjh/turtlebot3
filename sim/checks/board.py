@@ -6,7 +6,7 @@ frees the arm and zeroes the current, torque on holds again.
   ~/IsaacSim_venv/bin/python sim/checks/board.py
 
 Result 2026-11-30: after Play the arm returns to the goal [0.5, -1.0, 0.8, 0.3] (0.5, -0.994, 0.828, 0.308), wheel
-ticks unchanged; torque off: currents 0, joint3 sags to its limit in 3 s, joint1 stays.
+ticks within 2 (0.18 deg); torque off: currents 0, joint3 sags to its limit in 3 s, joint1 stays.
 """
 import math
 from pathlib import Path
