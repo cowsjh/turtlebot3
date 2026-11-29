@@ -3,6 +3,7 @@ segments, so analyze.py can compute several items of measure/README.md from the 
 (ros2 launch turtlebot_bringup robot.launch.py).
     python3 measure/scripts/run.py arm      # arm clear of anything (about 5 min, ends in stow)
     python3 measure/scripts/run.py wheel    # wheels off the floor (about 20 s)
+    python3 measure/scripts/run.py stiction # arm clear of anything (about 4 min, ends in stow)
 Output: measure/bags/<yyyy-mm-dd_HHMMSS>_<arm|wheel>/ (the bag plus segments.json, the time window of each segment).
 
 Segments, in order:
@@ -12,6 +13,8 @@ Segments, in order:
             sweep   per joint a constant-speed sweep up and down at 0.2 and 0.5 rad/s: gear friction
     wheel   still   robot held 5 s: IMU bias and noise, joint_states period
             wheel   0.1 m/s and 0.5 rad/s cmd_vel steps: wheel delay and tracking
+    stiction creep  per joint, at its sweep pose and at stow, a 0.01 rad/s creep up and down from rest, twice:
+                    the current at breakaway (static friction)
 """
 import json
 import signal
@@ -45,6 +48,7 @@ CYCLES = 2  # up-down round trips per speed
 STEP = 0.3  # rad
 RAW_STEP = 0.1  # rad, small enough that the servo's PWM stays below its limit (P 800 saturates at 0.217 rad)
 DT = 0.1  # s between sweep trajectory points
+CREEP, CREEP_SPEED = 0.03, 0.01  # rad, rad/s: slow enough that the current at breakaway is the static friction
 TOPICS = ['/joint_states', '/arm_controller/controller_state', '/imu', '/odom', '/cmd_vel',
           '/camera/color/camera_info', '/rosout']  # camera_info carries the image stamps without the image data
 
@@ -53,8 +57,6 @@ class Run:
     def __init__(self, out):
         self.node = rclpy.create_node('measure_run')
         self.arm = ActionClient(self.node, FollowJointTrajectory, '/arm_controller/follow_joint_trajectory')
-        if not self.arm.wait_for_server(timeout_sec=5.0):
-            sys.exit('no /arm_controller/follow_joint_trajectory: is the robot up?')
         self.cmd_vel = self.node.create_publisher(TwistStamped, '/cmd_vel', 10)
         self.profile = self.node.create_publisher(Float64MultiArray, '/profile_controller/commands', 10)
         self.out = out
@@ -79,6 +81,8 @@ class Run:
         return Window()
 
     def move(self, points):
+        if not self.arm.wait_for_server(timeout_sec=20.0):
+            sys.exit('no /arm_controller/follow_joint_trajectory: is the robot up?')
         goal = FollowJointTrajectory.Goal()
         goal.trajectory.joint_names = JOINTS
         goal.trajectory.points = [JointTrajectoryPoint(positions=list(q), velocities=list(v),
@@ -166,6 +170,31 @@ class Run:
             with self.segment('sweep', joint=name, speed=w, range=[lo, hi]):
                 self.move(points)
 
+    def creep(self, name):
+        """From rest at q, creep up, return to q, creep down, return: both breakaways start at the same angle, so
+        half their current difference cancels gravity."""
+        base, (lo, hi) = SWEEPS[name]
+        i = JOINTS.index(name)
+        mid = list(base)
+        mid[i] = (lo + hi) / 2
+        for pose, q in (('sweep', mid), ('stow', STOW)):
+            self.to(q)
+            self.hold(1.0)
+            for _ in range(2):
+                for direction in (1, -1):
+                    n = round(CREEP / CREEP_SPEED / DT)
+                    points = []
+                    for k in range(1, n + 1):
+                        p = list(q)
+                        p[i] = q[i] + direction * CREEP * k / n
+                        v = [0.0] * 4
+                        v[i] = 0.0 if k == n else direction * CREEP_SPEED
+                        points.append((p, v, k * DT))
+                    with self.segment('creep', joint=name, pose=pose, direction=direction, start_q=q[i]):
+                        self.move(points)
+                    self.to(q, 1.0)
+                    self.hold(1.0)
+
     def wheels(self):
         for linear, angular in ((0.1, 0.0), (0.0, 0.5)):
             with self.segment('wheel', linear=linear, angular=angular):
@@ -180,7 +209,7 @@ class Run:
 
 
 def main():
-    if sys.argv[1:] not in (['arm'], ['wheel']):
+    if sys.argv[1:] not in (['arm'], ['wheel'], ['stiction']):
         sys.exit(__doc__)
     mode = sys.argv[1]
     out = Path(__file__).resolve().parent.parent / 'bags' / f'{datetime.now():%Y-%m-%d_%H%M%S}_{mode}'
@@ -188,9 +217,15 @@ def main():
     bag = subprocess.Popen(['ros2', 'bag', 'record', '-o', str(out / 'bag'), '--topics', *TOPICS],
                            stdout=open(out / 'record.log', 'w'), stderr=subprocess.STDOUT)
     rclpy.init()
-    run = Run(out)
     try:
+        run = Run(out)
         run.hold(3.0)  # the recorder subscribes
+        # a new node discovers a robot over Wi-Fi in several seconds (ros2 topic list asks the long-running daemon)
+        end = time.monotonic() + 20.0
+        while run.node.count_publishers('/joint_states') == 0:
+            if time.monotonic() > end:
+                sys.exit('no /joint_states after 20 s: is the robot up (same ROS_DOMAIN_ID)?')
+            run.hold(0.5)
         if bag.poll() is not None:
             sys.exit(f'ros2 bag record exited, see {out / "record.log"}')
         if mode == 'arm':
@@ -201,6 +236,10 @@ def main():
                 run.raw_step(name)
             for name in JOINTS:
                 run.sweep(name)
+            run.to(STOW, 5.0)
+        elif mode == 'stiction':
+            for name in JOINTS:
+                run.creep(name)
             run.to(STOW, 5.0)
         else:
             run.still(5.0, arm=False)

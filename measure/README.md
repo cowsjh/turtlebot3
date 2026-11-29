@@ -20,6 +20,7 @@ ros2 launch turtlebot_bringup robot.launch.py
 | 6 | Stiffness, damping, armature | `ARM_STIFFNESS`, `ARM_DAMPING`, `ARM_ARMATURE`, `WHEEL_ARMATURE` (반영, Isaac 확인 전) | stiffness 약 20 N·m/rad (sim 18.9와 일치). damping 0.90, armature 0.0135 kg·m² (바퀴 0.0049): raw step 16개에 sim drive와 같은 1자유도 모델을 맞춘 값, 위치 rms 0.13–0.48° (이전 0.85 / 0.0442는 0.36–0.70°). raw step peak 시각 joint1 0.38–0.62, joint2 0.22–0.24, joint3 0.19–0.22, joint4 0.25–0.33 s, overshoot 7.6·10–14·0.6–1.4·0–1.6 % | 2026-11-29 |
 | 7 | 바퀴 반지름, track 폭 | `model/turtlebot.urdf`, `controllers.yaml` | | |
 | 8 | 바닥 마찰, caster 저항 | `MATERIALS` | | |
+| 11 | 정지마찰 (joint1–4) | `sim/build_robot.py` `ARM_FRICTION` static | | |
 
 IMU 가속도 offset: 펌웨어는 gyro만 보정한다. 정지 |acc|가 10.44 m/s²였고, 같은 자리에서 180° 돌려 읽은 두 값의 평균이 센서 offset (0.157, -0.086, z 0.633) m/s², 차이의 절반이 책상 기울기(0.05°)다. 이 값을 펌웨어에서 뺀다(`firmware/flash.sh`의 `IMU_ACC_BIAS`, ADC count 262 -144 1058). 보정 후 (-0.004, -0.023, 9.803) m/s², roll/pitch -0.14°/0.02° (이전 -0.42°/-0.90°). z가 offset인지 scale 오차인지는 뒤집어 재야 가린다. gyro는 펌웨어가 3 LSB(0.18°/s) 이하를 0으로 자른다.
 
@@ -48,6 +49,13 @@ python3 measure/scripts/run.py wheel
 | raw | 관절마다 서보 profile을 끄고 0.1 rad step을 갔다 온다 | 서보 자체의 응답: damping·armature를 맞출 기준 (6) |
 | sweep | 관절마다 0.2·0.5 rad/s로 두 번 왕복 | Coulomb·viscous 마찰 (3), bus 주기 (5) |
 | wheel | `cmd_vel` 0.1 m/s, 0.5 rad/s step (wheel) | 바퀴 지연, 명령 대비 속도 비 |
+| creep | 관절마다 sweep 자세와 stow에서 정지 상태로부터 0.01 rad/s로 위·아래 0.03 rad씩 두 번 (stiction) | 움직이기 시작하는 전류: 정지마찰 (11) |
+
+정지마찰 (약 4분, 끝나면 stow). 팔 주변을 비운다:
+
+```bash
+python3 measure/scripts/run.py stiction
+```
 
 카메라 `camera_info`도 같이 녹화해 intrinsic과 image–joint stamp 차이(4)를 낸다. 영상은 크기 때문에 녹화하지 않는다.
 
@@ -57,11 +65,14 @@ python3 measure/scripts/run.py wheel
 python3 measure/scripts/analyze.py measure/bags/<yyyy-mm-dd_HHMMSS>_<arm|wheel>
 ```
 
+- 정지마찰: 같은 각도에서 정지 상태로부터 위·아래로 움직이기 시작할 때 전류(2 tick 움직이기 전까지의 최대값)의 차이 절반이다. 합의 절반은 그 자세의 중력 torque다.
 - 마찰: 같은 각도에서 두 방향 전류의 차이 절반이 마찰이다(중력이 지워진다). 두 속도에서 $F = \tau_c + b\,\omega$를 푼다. $K_t$ = 1.78 N·m/A는 근사다.
 - raw: profile 없이 서보 자체의 응답이다(peak 시각, overshoot, 정착 시간). 같은 run을 Isaac 가상 봇에 돌려 `ARM_DAMPING`·`ARM_ARMATURE`를 이 지표에 맞춘다. 전류로 $K$, $D$, $J$를 직접 푸는 fit은 실측에서 맞지 않아 뺐다(전류가 움직임보다 30–60 ms 먼저 튀고, 가속 중에는 0 근처).
 - bus 주기: sweep 중 위치 값이 바뀌는 간격의 중앙값이다. `/joint_states` 주기와 같게 나오면 board가 controller 주기보다 늦지 않다는 뜻까지만 안다.
-- `link`: `/rosout`의 `in a row` WARN 수다. 실물 USB에서 read가 얼마나 자주 실패하는지 보여 준다.
-- 구간 시각은 run.py를 돌린 컴퓨터의 시계다. bringup을 다른 컴퓨터(Pi)에서 돌리면 시계 차이만큼 구간이 어긋난다.
+- `link`: 녹화 구간 안 `/rosout`의 controller_manager `Overrun detected` 수(100 Hz 주기를 놓친 횟수)와 plugin의 `in a row` WARN 수(OpenCR read 실패).
+- 지연: `delay`는 명령 시각(run.py 컴퓨터)부터 관절이 2 tick 움직일 때까지, `robot`은 controller reference가 2 tick 움직인 시각부터라 로봇 시계만 쓴다. bringup을 Pi에서 돌리면 `robot`을 본다. 바퀴 지연은 `cmd_vel` header stamp부터다.
+- `peak`는 overshoot가 없으면 빠지고, 구간 끝 0.25 s 안까지 band 밖이면 `not settled`다. 정지 gyro가 대부분 0인 것은 펌웨어 deadband라 noise가 아니다.
+- 구간 시각은 run.py를 돌린 컴퓨터의 시계다. bringup을 다른 컴퓨터(Pi)에서 돌리면 시계 차이만큼 구간이 어긋난다(Pi는 10 ms 안으로 맞았다).
 
 ## 줄자로 재기 (7, 8)
 

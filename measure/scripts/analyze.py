@@ -1,6 +1,6 @@
-"""Results of one run.py run (arm or wheel): reads <run>/bag and <run>/segments.json, prints every item and writes <run>/summary.json.
+"""Results of one run.py run (arm, wheel or stiction): reads <run>/bag and <run>/segments.json, prints every item and writes <run>/summary.json.
     python3 measure/scripts/analyze.py measure/bags/<yyyy-mm-dd_HHMMSS>_run
-    python3 measure/scripts/analyze.py --check      # self-test of the friction fit on synthetic data
+    python3 measure/scripts/analyze.py --check      # self-test of the friction fits on synthetic data
 Currents are A (the servo's Present Current); torques use KT below.
 """
 import json
@@ -75,9 +75,12 @@ def fit(by_speed):
     return {'tau_c_Nm': f1 - b * w1, 'b_Nms_per_rad': b}
 
 
-def step_response(s, seg):
+def step_response(s, seg, ref=None):
     """Delay from the command to the first 2-tick move; overshoot (fraction of the travel) and 2 % settling time
-    measured against the final resting value, since gravity leaves a steady error to the target."""
+    measured against the final resting value, since gravity leaves a steady error to the target.
+    robot_delay_s: from the controller reference passing 2 ticks to the joint doing the same, both robot stamps, so
+    it holds when the launch runs on another machine (delay_s mixes this machine's clock with the robot's).
+    peak_s is None without overshoot (argmax of a plateau), settle_s None if outside the band later than 0.25 s before the window ends."""
     q0, target = s['q'][0], seg['target']
     final = s['q'][-5:].mean()
     travel = final - q0
@@ -85,13 +88,50 @@ def step_response(s, seg):
     moved = np.nonzero(np.abs(s['q'] - q0) > 2 * TICK)[0]
     band = max(2 * TICK, 0.02 * abs(travel))
     outside = np.nonzero(np.abs(s['q'] - final) > band)[0]
+    over = max(0.0, np.max((s['q'] - final) * np.sign(travel))) if travel else 0.0
+    robot_delay = None
+    if ref is not None and len(moved):
+        led = np.nonzero(np.abs(ref['q'] - ref['q'][0]) > 2 * TICK)[0]
+        if len(led):
+            robot_delay = float(s['t'][moved[0]] - ref['t'][led[0]])
     return {
         'delay_s': float(s['t'][moved[0]] - t0) if len(moved) else None,
-        'overshoot': float(max(0.0, np.max((s['q'] - final) * np.sign(travel))) / abs(travel)) if travel else 0.0,
-        'peak_s': float(s['t'][np.argmax((s['q'] - q0) * np.sign(travel))] - t0),
-        'settle_s': float(s['t'][outside[-1] + 1] - t0) if len(outside) else 0.0,
+        'robot_delay_s': robot_delay,
+        'overshoot': float(over / abs(travel)) if travel else 0.0,
+        'peak_s': float(s['t'][np.argmax((s['q'] - q0) * np.sign(travel))] - t0) if over > 2 * TICK else None,
+        'settle_s': (float(s['t'][outside[-1] + 1] - t0) if s['t'][-1] - s['t'][outside[-1]] > 0.25 else None) if len(outside) else 0.0,
         'final_error_deg': float(np.degrees(final - target)),
     }
+
+
+def reference_series(msgs):
+    """{joint: dict(t, q)} of the arm controller's reference trajectory point, robot stamps."""
+    rows = msgs.get('/arm_controller/controller_state', [])
+    if not rows:
+        return {}
+    t = np.array([stamp(m) for _, m in rows])
+    return {name: {'t': t, 'q': np.array([m.reference.positions[k] for _, m in rows])}
+            for k, name in enumerate(rows[0][1].joint_names)}
+
+
+def breakaway(s, direction):
+    """Current (A) at the first 2-tick move of a creep from rest: the largest 3-sample mean in the creep direction
+    up to that move. None if the joint never moved."""
+    moved = np.nonzero((s['q'] - s['q'][:3].mean()) * direction > 2 * TICK)[0]
+    if not len(moved) or moved[0] < 3:
+        return None
+    i = np.convolve(s['i'][:moved[0] + 1], np.ones(3) / 3, 'valid')
+    return float(i[np.argmax(i * direction)])
+
+
+def static_friction(rows):
+    """F_s = Kt (I_up - I_down) / 2 and the gravity torque Kt (I_up + I_down) / 2 from breakaway currents."""
+    up = [r['i'] for r in rows if r['direction'] > 0 and r['i'] is not None]
+    down = [r['i'] for r in rows if r['direction'] < 0 and r['i'] is not None]
+    if not up or not down:
+        return None
+    return {'F_s_Nm': KT * (np.mean(up) - np.mean(down)) / 2, 'gravity_Nm': KT * (np.mean(up) + np.mean(down)) / 2,
+            'spread_Nm': KT * max(np.ptp(up), np.ptp(down)) / 2, 'n': len(up) + len(down)}
 
 
 def bus_period(series, segments):
@@ -112,6 +152,7 @@ def analyze(run):
     segments = json.loads((run / 'segments.json').read_text())
     msgs = read_bag(run / 'bag')
     joints = joint_series(msgs)
+    refs = reference_series(msgs)
     summary = {}
 
     js = joints['joint1']
@@ -121,19 +162,20 @@ def analyze(run):
     sweeps = [s for s in segments if s['kind'] == 'sweep']
     summary['bus_period_s'] = bus_period(joints, sweeps)
 
-    still = next(s for s in segments if s['kind'] == 'still')
+    still = next((s for s in segments if s['kind'] == 'still'), None)
     summary['stow'] = {}
-    for name, target in zip(['joint1', 'joint2', 'joint3', 'joint4'], still['target'] or []):
+    for name, target in zip(['joint1', 'joint2', 'joint3', 'joint4'], (still or {}).get('target') or []):
         s = window(joints[name], still)
         summary['stow'][name] = {'error_deg': float(np.degrees(s['q'].mean() - target)),
                                  'error_ticks': float((s['q'].mean() - target) / TICK),
                                  'current_A': float(s['i'].mean())}
-    if '/imu' in msgs:
+    if '/imu' in msgs and still:
         imu = [(stamp(m), m) for _, m in msgs['/imu']]
         imu = [m for t, m in imu if still['start'] <= t <= still['end']]
         gyro = np.array([[m.angular_velocity.x, m.angular_velocity.y, m.angular_velocity.z] for m in imu])
         acc = np.array([[m.linear_acceleration.x, m.linear_acceleration.y, m.linear_acceleration.z] for m in imu])
-        summary['imu_still'] = {'samples': len(imu), 'gyro_bias_rad_s': gyro.mean(0).tolist(),
+        summary['imu_still'] = {'samples': len(imu), 'gyro_zero_fraction': float(np.mean(np.all(gyro == 0, axis=1))),
+                                'gyro_bias_rad_s': gyro.mean(0).tolist(),
                                 'gyro_sd_rad_s': gyro.std(0).tolist(), 'acc_norm_mean': float(np.linalg.norm(acc, axis=1).mean()),
                                 'acc_sd': acc.std(0).tolist()}
 
@@ -149,12 +191,13 @@ def analyze(run):
 
     summary['step'] = {}
     for seg in (s for s in segments if s['kind'] == 'step'):
-        r = step_response(window(joints[seg['joint']], seg), seg)
-        summary['step'].setdefault(seg['joint'], []).append(r)
+        ref = window(refs[seg['joint']], seg) if seg['joint'] in refs else None
+        summary['step'].setdefault(seg['joint'], []).append(step_response(window(joints[seg['joint']], seg), seg, ref))
 
     summary['raw'] = {}
     for seg in (s for s in segments if s['kind'] == 'raw'):
-        summary['raw'].setdefault(seg['joint'], []).append(step_response(window(joints[seg['joint']], seg), seg))
+        ref = window(refs[seg['joint']], seg) if seg['joint'] in refs else None
+        summary['raw'].setdefault(seg['joint'], []).append(step_response(window(joints[seg['joint']], seg), seg, ref))
 
     summary['friction'] = {}
     for name in sorted({s['joint'] for s in sweeps}):
@@ -169,6 +212,13 @@ def analyze(run):
             entry.update(fit({w: r['F_Nm'] for w, r in by_speed.items()}))
         summary['friction'][name] = entry
 
+    creeps = {}
+    for seg in (s for s in segments if s['kind'] == 'creep'):
+        creeps.setdefault((seg['joint'], seg['pose']), []).append(
+            {'direction': seg['direction'], 'i': breakaway(window(joints[seg['joint']], seg), seg['direction'])})
+    summary['stiction'] = {f'{j} {pose}': {**(static_friction(rows) or {}), 'missed': sum(r['i'] is None for r in rows)}
+                           for (j, pose), rows in creeps.items()}
+
     if '/camera/color/camera_info' in msgs:
         cam = msgs['/camera/color/camera_info']
         k = cam[0][1].k
@@ -180,7 +230,7 @@ def analyze(run):
 
     summary['wheel'] = []
     for seg in (s for s in segments if s['kind'] == 'wheel'):
-        cmd = [r for r, _ in msgs.get('/cmd_vel', []) if seg['start'] <= r <= seg['end']]
+        cmd = [stamp(m) for _, m in msgs.get('/cmd_vel', []) if seg['start'] <= stamp(m) <= seg['end']]
         left = window(joints['wheel_left_joint'], seg)
         right = window(joints['wheel_right_joint'], seg)
         expected = np.array([seg['linear'] - seg['angular'] * WHEEL_SEPARATION / 2,
@@ -193,8 +243,10 @@ def analyze(run):
                        'delay_to_half_s': float(s['t'][half[0]] - cmd[0]) if len(half) and cmd else None}
         summary['wheel'].append(r)
 
-    log = [m.msg for _, m in msgs.get('/rosout', [])]
-    summary['link'] = {'missed_cycles': sum('in a row' in m for m in log),
+    t0, t1 = segments[0]['start'], segments[-1]['end']
+    log = [m.msg for _, m in msgs.get('/rosout', []) if t0 <= m.stamp.sec + m.stamp.nanosec * 1e-9 <= t1]
+    summary['link'] = {'overruns': sum(m.startswith('Overrun detected') for m in log),
+                       'missed_reads': sum('in a row' in m for m in log),
                        'errors': sum(m in ('OpenCR feedback lost', 'cannot write the wheel and joint goals') for m in log)}
 
     (run / 'summary.json').write_text(json.dumps(summary, indent=1))
@@ -211,18 +263,23 @@ def report(s):
                                        for n, v in s['stow'].items()))
     if s.get('imu_still', {}).get('samples'):
         m = s['imu_still']
-        print(f"imu still     gyro bias {np.round(m['gyro_bias_rad_s'], 4)} sd {np.round(m['gyro_sd_rad_s'], 4)} rad/s, "
-              f"|acc| {m['acc_norm_mean']:.3f}")
+        print(f"imu still     gyro bias {np.round(m['gyro_bias_rad_s'], 4)} sd {np.round(m['gyro_sd_rad_s'], 4)} rad/s "
+              f"({m.get('gyro_zero_fraction', 0) * 100:.0f} % all zero: firmware deadband, not noise), |acc| {m['acc_norm_mean']:.3f}")
     for kind in ('step', 'raw'):  # raw: the servo profile off
         for name, rows in s.get(kind, {}).items():
             print(f'{kind:4s} {name}   ' + '; '.join(
-                f"delay {r['delay_s'] * 1e3:.0f} ms, peak {r['peak_s'] * 1e3:.0f} ms, overshoot {r['overshoot'] * 100:.1f} %, "
-                f"settle {r['settle_s']:.2f} s, end {r['final_error_deg']:+.2f} deg" if r['delay_s'] is not None else 'no move'
-                for r in rows))
+                f"delay {r['delay_s'] * 1e3:.0f} ms" + (f" (robot {r['robot_delay_s'] * 1e3:.0f})" if r.get('robot_delay_s') is not None else '')
+                + (f", peak {r['peak_s'] * 1e3:.0f} ms" if r['peak_s'] is not None else '') + f", overshoot {r['overshoot'] * 100:.1f} %, "
+                + (f"settle {r['settle_s']:.2f} s" if r['settle_s'] is not None else 'not settled') + f", end {r['final_error_deg']:+.2f} deg"
+                if r['delay_s'] is not None else 'no move' for r in rows))
     for name, f in s['friction'].items():
         speeds = ', '.join(f"F({w}) {r['F_Nm']:.4f}+-{r['F_sd']:.4f} Nm" for w, r in f['by_speed'].items())
         fitted = f" -> tau_c {f['tau_c_Nm']:.4f} Nm, b {f['b_Nms_per_rad']:.4f} Nm.s/rad" if 'tau_c_Nm' in f else ''
         print(f'friction {name} {speeds}{fitted}')
+    for name, r in s.get('stiction', {}).items():
+        print(f"stiction {name:12s} F_s {r['F_s_Nm']:.3f} Nm (spread {r['spread_Nm']:.3f}), gravity {r['gravity_Nm']:+.3f} Nm, "
+              f"{r['n']} creeps" + (f", {r['missed']} no move" if r['missed'] else '') if 'F_s_Nm' in r
+              else f"stiction {name:12s} no breakaway in one direction")
     if 'camera' in s:
         c = s['camera']
         print(f"camera        fx {c['fx']:.2f} fy {c['fy']:.2f} cx {c['cx']:.2f} cy {c['cy']:.2f}, {c['rate_hz']:.1f} Hz, "
@@ -233,7 +290,8 @@ def report(s):
             is not None else f'{side} no move' for side in ('left', 'right')))
     if s.get('shake'):
         print('shake (base)  ' + ', '.join(f"{r['kind']} {r['joint']} {r['max_ms2']:.2f}" for r in s['shake'][:5]) + ' m/s2')
-    print(f"link          {s['link']['missed_cycles']} missed cycles, {s['link']['errors']} errors")
+    l = s['link']
+    print(f"link          {l['overruns']} controller overruns, {l['missed_reads']} missed reads, {l['errors']} errors")
 
 
 def check():
@@ -253,6 +311,22 @@ def check():
     r = step_response({'t': t, 'q': q}, seg)
     assert abs(r['delay_s'] - 0.12) < 0.03 and r['overshoot'] < 1e-3 and 0.4 < r['settle_s'] < 0.6, r
     assert abs(r['final_error_deg'] + np.degrees(0.01)) < 0.05, r
+    assert r['peak_s'] is None, r  # no overshoot: no peak
+    ref = {'t': t, 'q': np.where(t < 0.05, 0.0, 0.3)}
+    assert abs(step_response({'t': t, 'q': q}, seg, ref)['robot_delay_s'] - 0.07) < 0.03
+    slow = {'t': t, 'q': 0.3 * (1 - np.exp(-t / 1.0))}  # still rising at the end of the window
+    assert step_response(slow, seg)['settle_s'] is None
+    # creep: P-servo current ramps 0.5 A/s, joint breaks away when Kt I passes gravity 0.2 + direction * F_s 0.3
+    rows = []
+    for direction in (1, -1):
+        t = np.arange(0, 3, 0.01)
+        i = direction * 0.5 * t + rng.normal(0, 0.002, t.size)
+        k = np.argmax(KT * i * direction > 0.3 + 0.2 * direction)
+        q = np.where(t < t[k], 0.0, direction * 0.01 * (t - t[k]) + direction * 3 * TICK)
+        i[k:] = (0.2 + direction * 0.25) / KT  # kinetic friction after breakaway
+        rows.append({'direction': direction, 'i': breakaway({'q': q, 'i': i}, direction)})
+    r = static_friction(rows)
+    assert abs(r['F_s_Nm'] - 0.3) < 0.02 and abs(r['gravity_Nm'] - 0.2) < 0.02, r
     print('check ok')
 
 
