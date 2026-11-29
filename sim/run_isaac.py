@@ -33,8 +33,13 @@ try:
     # Viewport clicks pass through the floor (session-only; Stage window selection still works).
     omni.usd.get_context().set_pickable('/World/Environment/GroundPlane', False)
     from isaacsim.core.rendering_manager import RenderingManager
-    # Standalone Python steps by wall clock unless told: one app update = one scene frame (timeCodesPerSecond).
-    RenderingManager.set_dt(1.0 / omni.usd.get_context().get_stage().GetTimeCodesPerSecond())
+    # One app update = one physics step (physxScene:timeStepsPerSecond, 120 Hz): the board reads the servos every
+    # 10 ms on the wall clock, and two steps per 33 ms frame left it a state that changed only every 33 ms. The
+    # cameras still publish at their ros:rate (turtlebot.sensors), but render every update.
+    from pxr import UsdPhysics
+    stage = omni.usd.get_context().get_stage()
+    scene = next(p for p in stage.Traverse() if p.IsA(UsdPhysics.Scene))
+    RenderingManager.set_dt(1.0 / scene.GetAttribute('physxScene:timeStepsPerSecond').Get())
     timeline = omni.timeline.get_timeline_interface()
     timeline.play()
     t_wall = time.monotonic()
