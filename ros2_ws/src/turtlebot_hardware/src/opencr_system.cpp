@@ -47,6 +47,10 @@ constexpr double CURRENT_UNIT = 0.00269;  // 2.69 mA -> A
 constexpr double GRIPPER_M_PER_RAD = -0.015;  // gripper servo angle -> finger travel
 constexpr int16_t GRIPPER_GOAL_CURRENT = 80;
 constexpr double WHEEL_RADIUS = 0.033, WHEEL_SEPARATION = 0.287;  // the firmware's Waffle Pi values
+// Failed cycles in a row before the hardware reports ERROR (100 ms at the 50 Hz update rate). An ERROR makes the
+// controller manager deactivate the hardware, which turns the torque off and drops the arm, so one lost USB packet
+// must not end the run. The firmware stops the wheels by itself after 500 ms without a heartbeat.
+constexpr int MAX_MISSES = 5;
 
 const std::array<const char *, 4> ARM = {"joint1", "joint2", "joint3", "joint4"};
 const rclcpp::Logger LOG = rclcpp::get_logger("turtlebot_hardware");
@@ -120,6 +124,7 @@ public:
       return CallbackReturn::ERROR;
     }
     active_ = true;
+    read_misses_ = write_misses_ = 0;
     heartbeat();
     write_five(PROFILE_ACCELERATION, profile_[0], profile_[2]);
     write<uint8_t>(PROFILE_ACCELERATION_WRITE, 1);
@@ -148,9 +153,9 @@ public:
   return_type read(const rclcpp::Time &, const rclcpp::Duration &) override
   {
     if (!read_table()) {
-      RCLCPP_ERROR(LOG, "OpenCR feedback lost");
-      return return_type::ERROR;
+      return tolerate(read_misses_, "OpenCR feedback lost");  // the states keep the last good table
     }
+    read_misses_ = 0;
     const std::array<const char *, 2> wheels = {"wheel_left_joint", "wheel_right_joint"};
     for (size_t i = 0; i < wheels.size(); ++i) {
       const std::string w = wheels[i];
@@ -199,9 +204,9 @@ public:
       write_bytes(GOAL_POSITION, goal.data(), sizeof(goal)) &&
       write<uint8_t>(GOAL_POSITION_WRITE_JOINTS, 1) && write<uint8_t>(GOAL_POSITION_WRITE_GRIPPER, 1);
     if (!ok) {
-      RCLCPP_ERROR(LOG, "cannot write the wheel and joint goals");
-      return return_type::ERROR;
+      return tolerate(write_misses_, "cannot write the wheel and joint goals");
     }
+    write_misses_ = 0;
     return return_type::OK;
   }
 
@@ -229,23 +234,72 @@ private:
     std::memcpy(&value, &table_[address], sizeof(T));
     return value;
   }
+  // While active, a failure only counts a miss until MAX_MISSES in a row; before that (on_activate) it is an error.
+  return_type tolerate(int & misses, const char * what)
+  {
+    if (!active_ || ++misses >= MAX_MISSES) {
+      RCLCPP_ERROR(LOG, "%s", what);
+      return return_type::ERROR;
+    }
+    RCLCPP_WARN(LOG, "%s (%d in a row, error at %d)", what, misses, MAX_MISSES);
+    return return_type::OK;
+  }
+  // One instruction packet and its status packet, in place of the SDK's readTxRx/writeTxRx. After a timeout the
+  // board still answers the timed-out request, so that late reply arrives during the next transaction: writeTxRx
+  // then receives the 344-byte table into its 11-byte stack buffer and the process aborts (stack smashing), and
+  // readTxRx would take an 11-byte write status as the table. Receive into a buffer that fits any packet and skip
+  // status packets whose length is not the one this request gets.
+  bool transact(uint8_t instruction, uint16_t address, const void * params, uint16_t n, uint16_t reply_n,
+    uint8_t * reply, uint8_t * error)
+  {
+    const uint16_t length = n + 5;  // instruction, address (2), params, CRC (2)
+    tx_[4] = ID;
+    tx_[5] = length & 0xFF;
+    tx_[6] = length >> 8;
+    tx_[7] = instruction;
+    tx_[8] = address & 0xFF;
+    tx_[9] = address >> 8;
+    std::memcpy(&tx_[10], params, n);
+    int result = packet_->txPacket(port_.get(), tx_.data());  // clears the port first
+    if (result != COMM_SUCCESS) {
+      return fail(instruction, address, result);
+    }
+    port_->setPacketTimeout(static_cast<uint16_t>(reply_n + 11));
+    do {
+      result = packet_->rxPacket(port_.get(), rx_.data());  // one deadline for the whole loop
+      if (result != COMM_SUCCESS) {
+        return fail(instruction, address, result);
+      }
+    } while (rx_[4] != ID || (rx_[5] | rx_[6] << 8) != reply_n + 4);  // instruction, error, params, CRC (2)
+    *error = rx_[8];
+    if (*error != 0) {
+      RCLCPP_WARN(LOG, "@%u: %s", address, packet_->getRxPacketError(*error));
+      return false;
+    }
+    std::memcpy(reply, &rx_[9], reply_n);
+    return true;
+  }
+  bool fail(uint8_t instruction, uint16_t address, int result)
+  {
+    RCLCPP_WARN(LOG, "%s @%u: %s", instruction == INST_READ ? "read" : "write", address,
+      packet_->getTxRxResult(result));
+    return false;
+  }
   bool read_table()
   {
+    const uint16_t n = TABLE_SIZE;
+    std::array<uint8_t, TABLE_SIZE> reply;
     uint8_t error = 0;
-    const int result = packet_->readTxRx(port_.get(), ID, 0, TABLE_SIZE, table_.data(), &error);
-    return result == COMM_SUCCESS && error == 0;
+    if (!transact(INST_READ, 0, &n, 2, TABLE_SIZE, reply.data(), &error)) {
+      return false;  // keep the last good table
+    }
+    table_ = reply;
+    return true;
   }
   bool write_bytes(uint16_t address, const void * data, uint16_t length)
   {
     uint8_t error = 0;
-    const int result = packet_->writeTxRx(port_.get(), ID, address, length,
-        static_cast<uint8_t *>(const_cast<void *>(data)), &error);
-    if (result != COMM_SUCCESS || error != 0) {
-      RCLCPP_ERROR(LOG, "write @%u: %s", address,
-        result != COMM_SUCCESS ? packet_->getTxRxResult(result) : packet_->getRxPacketError(error));
-      return false;
-    }
-    return true;
+    return transact(INST_WRITE, address, data, length, 0, nullptr, &error);
   }
   template<typename T>
   bool write(uint16_t address, T value) {return write_bytes(address, &value, sizeof(T));}
@@ -265,9 +319,14 @@ private:
   std::unique_ptr<dynamixel::PortHandler> port_;
   dynamixel::PacketHandler * packet_ = nullptr;  // a static singleton of the SDK
   std::array<uint8_t, TABLE_SIZE> table_{};
+  // Packet buffers: a header and length that fit any write here, and the largest length a status packet can
+  // announce (the SDK's 1024-byte limit plus the 7 header bytes) so a stray packet cannot overrun them.
+  std::array<uint8_t, 64> tx_{0xFF, 0xFF, 0xFD, 0x00};
+  std::array<uint8_t, 1100> rx_{};
   std::array<int, 4> profile_{};  // joints acceleration, joints velocity, gripper acceleration, gripper velocity
   uint8_t heartbeat_ = 0;
   bool active_ = false;
+  int read_misses_ = 0, write_misses_ = 0;
 };
 
 }  // namespace turtlebot_hardware
