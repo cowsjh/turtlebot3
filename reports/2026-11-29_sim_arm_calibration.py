@@ -23,6 +23,8 @@ RUNS = [  # label, run, what changed
     ('S3', '2026-11-29_181307_arm', 'no friction, D 1.04 J 0.0055'),
     ('S4', '2026-11-29_183304_arm', '+ headless viewport off (real time), no camera'),
     ('S5', '2026-11-29_184529_arm', '+ arm velocity from position change'),
+    ('S6', '2026-11-29_203119_arm', '+ sim time (/clock), 200 Hz physics; headless, camera on'),
+    ('S7', '2026-11-29_205210_arm', 'S6 in the GUI, camera on'),
 ]
 STICTION = [('real', '2026-11-29_172623_stiction'), ('sim S2', '2026-11-29_173947_stiction')]
 
