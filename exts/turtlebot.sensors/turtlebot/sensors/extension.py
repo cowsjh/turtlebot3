@@ -11,6 +11,7 @@ Prim attributes:
   token[]  ros:encodings  cameras only: rgb8 (rgb), mono8 (IR), 16UC1 (depth mm), 32FC1 (depth m), one per topic
   int2     ros:resolution cameras only
   float    ros:rate       cameras only, Hz (the LiDAR follows omni:sensor:tickRate)
+  float    ros:latency_s  cameras only, optional: each frame is published this long after its stamp (USB delivery)
   string[] ros:frame_ids  cameras only, optional: frame_id per topic (default: the parent Xform name)
   float    ros:baseline_m cameras only, optional: right stereo camera, camera_info P Tx = -fx * baseline
   float    noise:depth_k_per_m  optional depth noise, sigma(z) = k * z^2
@@ -18,6 +19,7 @@ LiDAR range noise is the prim's own omni:sensor:Core:rangeAccuracyM (applied by 
 frame_id is the parent Xform name (the URDF frame) unless ros:frame_ids says otherwise.
 """
 import math
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 
 import carb
@@ -42,6 +44,8 @@ class Camera:
         w, h = prim.GetAttribute('ros:resolution').Get()
         self.size, self.period = (int(w), int(h)), 1.0 / prim.GetAttribute('ros:rate').Get()
         self.last, self.last_sub = 0.0, 0.0
+        self.latency = float(prim.GetAttribute('ros:latency_s').Get() or 0.0) if prim.HasAttribute('ros:latency_s') else 0.0
+        self.held = deque()  # (publish time, frames, stamp)
         cam = UsdGeom.Camera(prim)
         f = cam.GetFocalLengthAttr().Get()
         aw, ah = cam.GetHorizontalApertureAttr().Get(), cam.GetVerticalApertureAttr().Get()
@@ -79,6 +83,9 @@ class Camera:
             self.product, self.annotators = None, {}
 
     def publish(self, now, stamp):
+        while self.held and self.held[0][0] <= now:
+            _, frames, held_stamp = self.held.popleft()
+            self.job = self.worker.submit(self.convert, frames, held_stamp)
         if now < self.last + self.period - 1e-6:
             return
         # next frame one period after this one's slot, not after now: updates come every 10 ms, so 30 Hz is 30/40 ms
@@ -86,11 +93,11 @@ class Camera:
         if any(i.get_subscription_count() or p.get_subscription_count() for _, _, _, i, p in self.outputs):
             self.last_sub = now
         self.render(now - self.last_sub < 2.0)
-        if self.product is None or (self.job is not None and not self.job.done()):
-            return  # the worker is still on the previous frame: drop this one, as a USB driver would
+        if self.product is None or (self.held and self.job is not None and not self.job.done()):
+            return  # a frame waits and the worker is still busy: drop this one, as a USB driver would
         frames = {k: a.get_data() for k, a in self.annotators.items()}
         frames = {k: np.array(d) for k, d in frames.items() if d is not None and d.size}  # own copy for the worker
-        self.job = self.worker.submit(self.convert, frames, stamp)
+        self.held.append((now + self.latency, frames, stamp))
 
     def convert(self, frames, stamp):
         """Worker thread: numpy and rclpy release the GIL, so this overlaps the next render."""

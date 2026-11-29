@@ -102,11 +102,16 @@ CAMERAS = {'camera_color_optical_frame': ((606.29, 605.92, 323.38, 240.73), [('/
                                                   ('/camera/aligned_depth_to_color/image_raw', '16UC1', None)], DEPTH_NOISE)}
 CAMERA_PRIM = 'd435'  # the camera prim's name under its frame (what the viewport's camera list shows)
 CAMERA_SIZE, CAMERA_RATE, CAMERA_CLIP = (640, 480), 30.0, (0.1, 10.0)
+# Image stamp -> delivery on the real D435 (realsense2_camera, USB 3, laptop): 35 ms longer than /joint_states
+# (measure/, 2026-11-29; 58 ms with the bringup on the Pi). turtlebot.sensors holds each frame this long, stamp kept.
+CAMERA_LATENCY = 0.035  # s
 # ICM-20648 as the firmware configures it (gyro DLPF 51 Hz, accel 50 Hz): white noise = datasheet noise density x
-# sqrt(bandwidth) (0.015 dps/sqrt(Hz), 230 ug/sqrt(Hz)); bias = datasheet initial tolerance (+-5 dps, +-25 mg) taken
-# as 3 sigma, drawn once per board power-on (the firmware's boot calibration removes the gyro part, as on the robot).
+# sqrt(bandwidth) (0.015 dps/sqrt(Hz), 230 ug/sqrt(Hz)); gyro bias = datasheet initial tolerance (+-5 dps) taken as
+# 3 sigma, drawn once per board power-on (the firmware's boot calibration removes it, as on the robot). Accelerometer
+# bias: what is left after the firmware's offset correction on the real board (IMU_ACC_BIAS, measure/ 2026-11-29:
+# x -0.004, y -0.023 m/s^2 at rest), 2.5 mg.
 IMU_NOISE = {'noise:gyro_std_dps': ('Float', 0.015 * 51 ** 0.5), 'noise:accel_std_g': ('Float', 230e-6 * 50 ** 0.5),
-             'noise:gyro_bias_dps': ('Float', 5.0 / 3), 'noise:accel_bias_g': ('Float', 0.025 / 3)}
+             'noise:gyro_bias_dps': ('Float', 5.0 / 3), 'noise:accel_bias_g': ('Float', 0.0025)}
 # Look per URDF material: linear diffuse colour, metallic, roughness (the importer leaves every one at 0 / 0.5)
 LOOKS = {'light_black': ((0.02, 0.02, 0.022), 0.0, 0.55), 'rmx_servo': ((0.02, 0.02, 0.022), 0.0, 0.55),
          'rmx_frame': ((0.02, 0.02, 0.022), 0.0, 0.55), 'rmx_printed': ((0.02, 0.02, 0.022), 0.0, 0.55),
@@ -178,6 +183,7 @@ def write_sensors(path):
         prim.CreateAttribute('ros:frame_ids', Sdf.ValueTypeNames.StringArray).Set([f or name for _, _, f in outputs])
         prim.CreateAttribute('ros:resolution', Sdf.ValueTypeNames.Int2).Set(Gf.Vec2i(w, h))
         prim.CreateAttribute('ros:rate', Sdf.ValueTypeNames.Float).Set(CAMERA_RATE)
+        prim.CreateAttribute('ros:latency_s', Sdf.ValueTypeNames.Float).Set(CAMERA_LATENCY)
         for attr, (kind, value) in extra.items():
             prim.CreateAttribute(attr, getattr(Sdf.ValueTypeNames, kind)).Set(value)
     for p in (ROOT, f'{ROOT}/Geometry', body):  # Define() made the ancestors defs; they only add to base.usda

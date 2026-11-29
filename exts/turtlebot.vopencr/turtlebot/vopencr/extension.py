@@ -27,6 +27,11 @@ GRIPPER_M_PER_RAD = -0.015
 G = 9.80665
 GRIPPER_N_PER_A = 73.5  # finger force per servo current, grip test 2026-10-28 (see build_robot.py)
 KT = 4.1 / 2.3  # Nm/A at the output shaft, XM430-W350 stall torque / stall current at 12 V (e-Manual)
+# The real arm's Present Current reads 0.74 x the URDF torque: gravity from the two sweep directions at 0.2-0.5 rad/s is
+# 0.75-0.80 (joint2), 0.68-0.73 (joint3), 0.60 (joint4) of the URDF's (measure/, 2026-11-29). A low Kt at small
+# current or a heavy URDF; no scale here to tell which. The arm currents are scaled so /joint_states effort reads as on
+# the real robot (the physics keeps the URDF torque). ponytail: one factor for joint1-4; per joint if a policy uses it.
+CURRENT_READ = 0.74
 
 
 class Plant:
@@ -92,6 +97,7 @@ class Plant:
         target = q if self.step_target is None else self.step_target
         effort = np.clip(self.kp * (target - q) - self.kd * qd, -self.max_effort, self.max_effort)
         current = effort / KT
+        current[:4] *= CURRENT_READ
         # Gripper: same N/A as the asset's force cap (build_robot.py GRIPPER_MAX_FORCE), so the cap reads as Goal Current
         current[4] = effort[4] * math.copysign(1.0, GRIPPER_M_PER_RAD) / GRIPPER_N_PER_A
         return dict(current=list(current), wheel_pos=list(self.wheel_turns), wheel_vel=[float(vel[i]) for i in self.wi],
