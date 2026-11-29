@@ -138,7 +138,7 @@ ros2 topic hz /camera/color/image_raw
 ros2 topic hz /camera/aligned_depth_to_color/image_raw
 ```
 
-IMU (정지 시 z ≈ 9.8):
+IMU (정지 시 linear_acceleration z ≈ 9.8, angular_velocity는 0: 펌웨어가 0.18°/s 이하를 0으로 자른다):
 
 ```bash
 ros2 topic echo /imu --once
@@ -198,8 +198,14 @@ ROS 패키지:
 (cd ros2_ws && source /opt/ros/lyrical/setup.bash && colcon build)
 ```
 
-실물 OpenCR 펌웨어 업로드:
+실물 OpenCR 펌웨어 업로드. vendored 펌웨어에 `exts/turtlebot.vopencr/native/turtlebot.patch`(10 ms 갱신, 서보 read 합치기, 가속도 offset 보정)를 적용해 올린다. 가상 board도 같은 패치로 빌드된다. 가속도 offset은 이 로봇 OpenCR 값(`flash.sh`의 `IMU_ACC_BIAS`)이라 보드를 바꾸면 다시 잰다(`measure/README.md`). bringup을 끄고 올리며, 올리는 동안 torque가 풀린다:
 
 ```bash
 firmware/flash.sh /dev/ttyACM0
+```
+
+다른 보드 (ADC count, 1 count = 0.000599 m/s²):
+
+```bash
+IMU_ACC_BIAS="262 -144 1058" firmware/flash.sh /dev/ttyACM0
 ```

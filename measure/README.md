@@ -15,13 +15,15 @@ ros2 launch turtlebot_bringup robot.launch.py
 | --- | --- | --- | --- | --- |
 | 1 | 카메라 intrinsic (fx, fy, cx, cy) | `sim/build_robot.py` `CAMERAS` (반영) | 606.29, 605.92, 323.38, 240.73 (640×480, distortion 0) | 2026-11-29 |
 | 3 | Gear friction (joint1–4 Coulomb, viscous) | `sim/build_robot.py` `ARM_FRICTION` (반영) | Coulomb joint2 0.104, joint3 0.119 N·m. joint1·4는 분해능(약 0.002 N·m) 아래. viscous는 음수로 나와 0 | 2026-11-29 |
-| 4 | 명령–반응 지연, image–joint stamp 차이 | 가상 OpenCR 지연, 카메라 publish 시각 (미반영: 설정 없음) | 팔 step 지연 실물 66–121 ms, 가상 22–30 ms. 바퀴(띄움) 107–154 ms. camera image가 joint보다 35 ms 늦게 도착 | 2026-11-29 |
+| 4 | 명령–반응 지연, image–joint stamp 차이 | 가상 OpenCR 지연, 카메라 publish 시각 (미반영: 설정 없음) | 100 Hz에서 팔 step 66–121 ms, 바퀴(띄움) 66–81 ms (50 Hz 때 107–154). 가상 board는 팔 22–30, 바퀴 17–23 ms. camera image가 joint보다 35 ms 늦게 도착 | 2026-11-29 |
 | 5 | 서보 bus 주기 | 가상 OpenCR 주기 | 펌웨어 패치 후 10 ms (read 주기와 같음, 더 세밀하게는 못 잼). USB 왕복 1회 약 2 ms | 2026-11-29 |
-| 6 | Armature 검증 (step overshoot, 정착 시간) | `ARM_ARMATURE`, `ARM_DAMPING` (미반영: Isaac에서 raw 지표 맞추기 필요) | stiffness 약 20 N·m/rad (sim 18.9와 일치). raw step peak 시각 joint1 0.38–0.62, joint2 0.22–0.24, joint3 0.19–0.22, joint4 0.25–0.33 s, overshoot 7.6·10–14·0.6–1.4·0–1.6 % | 2026-11-29 |
+| 6 | Stiffness, damping, armature | `ARM_STIFFNESS`, `ARM_DAMPING`, `ARM_ARMATURE`, `WHEEL_ARMATURE` (반영, Isaac 확인 전) | stiffness 약 20 N·m/rad (sim 18.9와 일치). damping 0.90, armature 0.0135 kg·m² (바퀴 0.0049): raw step 16개에 sim drive와 같은 1자유도 모델을 맞춘 값, 위치 rms 0.13–0.48° (이전 0.85 / 0.0442는 0.36–0.70°). raw step peak 시각 joint1 0.38–0.62, joint2 0.22–0.24, joint3 0.19–0.22, joint4 0.25–0.33 s, overshoot 7.6·10–14·0.6–1.4·0–1.6 % | 2026-11-29 |
 | 7 | 바퀴 반지름, track 폭 | `model/turtlebot.urdf`, `controllers.yaml` | | |
 | 8 | 바닥 마찰, caster 저항 | `MATERIALS` | | |
 
-그 밖에 잰 것: 정지 IMU |acc| 10.43–10.49 m/s² (9.81보다 약 6.5 % 큼, sim 미반영), stow 정지 오차 joint3 +0.4–1.1°. 빠른 step(0.3 rad/0.1 s)은 몸체를 흔들어 0.5 s로 바꿨고, profile을 끈 raw joint2는 몸체에 최대 7.8 m/s² 순간 충격을 준다(backlash로 추정).
+IMU 가속도 offset: 펌웨어는 gyro만 보정한다. 정지 |acc|가 10.44 m/s²였고, 같은 자리에서 180° 돌려 읽은 두 값의 평균이 센서 offset (0.157, -0.086, z 0.633) m/s², 차이의 절반이 책상 기울기(0.05°)다. 이 값을 펌웨어에서 뺀다(`firmware/flash.sh`의 `IMU_ACC_BIAS`, ADC count 262 -144 1058). 보정 후 (-0.004, -0.023, 9.803) m/s², roll/pitch -0.14°/0.02° (이전 -0.42°/-0.90°). z가 offset인지 scale 오차인지는 뒤집어 재야 가린다. gyro는 펌웨어가 3 LSB(0.18°/s) 이하를 0으로 자른다.
+
+그 밖에 잰 것: stow 정지 오차 joint3 +0.4–1.1°. 빠른 step(0.3 rad/0.1 s)은 몸체를 흔들어 0.5 s로 바꿨고, profile을 끈 raw joint2는 몸체에 최대 7.8 m/s² 순간 충격을 준다(backlash로 추정).
 
 ## 한 번에 재기 (1, 3–6)
 

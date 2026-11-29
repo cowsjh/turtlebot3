@@ -29,18 +29,20 @@ DEG = math.pi / 180  # USD angular drive gains are per degree
 WHEEL_DAMPING = 2.0       # Nm.s/rad, velocity drive
 WHEEL_MAX_FORCE = 3.0     # Nm, XM430-W210 stall torque ~3 Nm at 12 V (e-Manual)
 WHEEL_MAX_VEL = 462.0     # deg/s = 77 rpm no-load at 12 V (e-Manual)
-WHEEL_ARMATURE = 0.016
+WHEEL_ARMATURE = 0.0049   # kg.m^2, ARM_ARMATURE scaled down by the gear ratio^2 (same motor, below)
 # Arm (XM430-W350, position mode, the firmware leaves the default gains: Position P 800, I 0, D 0). The servo's P term
 # maps position error to PWM: KPP = 800/128 PWM per pulse, PWM 885 = stall torque 4.1 Nm at 12 V, 4096 pulses/rev, so
 # 6.25 * 4.1/885 / (2 pi/4096) = 18.9 Nm/rad, saturating at stall. Damping is the motor's back-EMF line (stall torque /
 # no-load speed 46 rpm). Static holds on the real arm give ~20 Nm/rad (measure/, 2026-11-29).
 ARM_STIFFNESS = 18.9      # Nm/rad
-ARM_DAMPING = 0.85        # Nm.s/rad = 4.1 Nm / 4.82 rad/s
+ARM_DAMPING = 0.90        # Nm.s/rad; the back-EMF line 4.1 Nm / 4.82 rad/s = 0.85, fitted 0.897 (ARM_ARMATURE)
 ARM_MAX_FORCE = 4.1       # Nm
-# Reflected rotor inertia: the W210 (wheels) and W350 (arm) share the motor, so the armature scales with gear ratio^2
-# (212.6:1 vs 353.5:1, e-Manual). ponytail: WHEEL_ARMATURE itself is unsourced; replace both once one is measured.
+# Reflected rotor inertia, fitted with ARM_DAMPING on the real arm (2026-11-29): 16 profile-off 0.1 rad steps of
+# measure/scripts/run.py arm, one shared value for joint1-4, a 1-DoF model of this drive (K 18.9, URDF link inertia,
+# ARM_FRICTION); position rms 0.13-0.48 deg (0.36-0.70 deg with the earlier 0.85 / 0.044). The W210 (wheels) and
+# W350 (arm) share the motor, so the wheels' armature is this one / (353.5/212.6)^2 (gear ratios, e-Manual).
 # Gripper left out: through the 0.015 m/rad rack it would be ~200 kg of finger mass, and its damping is already tuned.
-ARM_ARMATURE = WHEEL_ARMATURE * (353.5 / 212.6) ** 2  # ~0.044 kg.m^2
+ARM_ARMATURE = 0.0135      # kg.m^2
 # Gear Coulomb friction (Nm), measured on the real arm (measure/scripts/run.py arm, two 100 Hz runs, 2026-11-29): half
 # the Present Current difference of the two sweep directions at the same angle, times Kt 1.78 Nm/A (approximate).
 # joint1 and joint4 are below the current resolution (~0.002 Nm), so none. Static = dynamic: stiction not measured.
