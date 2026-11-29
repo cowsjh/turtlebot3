@@ -35,6 +35,12 @@ def chain_up(link, parent_of):
         yield link
 
 
+# Accelerometer offset of this robot's OpenCR (m/s^2), subtracted by turtlebot_hardware in mode:=hardware: the mean of
+# two readings 180 deg apart on a level table (2026-11-29), which cancels the table tilt (0.05 deg); z is the excess
+# over 9.80665. The firmware calibrates only the gyro. Measure again for another board.
+IMU_ACCEL_BIAS = '0.157 -0.086 0.633'
+
+
 def stow_goal(seconds=5):
     """FollowJointTrajectory goal to the SRDF group_state "stow" (the start pose of the Isaac asset)."""
     srdf = minidom.parse(str(Path(share('turtlebot_bringup')) / 'config/turtlebot.srdf'))
@@ -52,6 +58,7 @@ def start(context):
     model = xacro.process_file(str(Path(share('turtlebot_description')) / 'urdf/turtlebot.urdf.xacro'), mappings={
         'mock': str(mode == 'mock').lower(),
         'opencr_port': arg('opencr_port') or {'virtual': '/tmp/vopencr'}.get(mode, '/dev/ttyACM0'),
+        'imu_accel_bias': IMU_ACCEL_BIAS if mode == 'hardware' else '0 0 0',
     })
     if mode == 'hardware':
         drop_driver_frames(model)

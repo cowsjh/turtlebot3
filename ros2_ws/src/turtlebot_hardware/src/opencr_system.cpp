@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <thread>
 
@@ -85,6 +86,10 @@ public:
     }
     profile_ = {std::stoi(p["joints_profile_acceleration"]), std::stoi(p["joints_profile_velocity"]),
       std::stoi(p["gripper_profile_acceleration"]), std::stoi(p["gripper_profile_velocity"])};
+    if (p.count("imu_accel_bias")) {  // "x y z" in m/s^2, optional
+      std::istringstream in(p["imu_accel_bias"]);
+      in >> accel_bias_[0] >> accel_bias_[1] >> accel_bias_[2];
+    }
     port_.reset(dynamixel::PortHandler::getPortHandler(p["port"].c_str()));
     packet_ = dynamixel::PacketHandler::getPacketHandler(2.0);
     if (!port_->openPort() || !port_->setBaudRate(BAUD)) {
@@ -187,7 +192,8 @@ public:
     const std::array<const char *, 3> xyz = {"x", "y", "z"};
     for (size_t i = 0; i < 3; ++i) {
       set_state(std::string("imu/angular_velocity.") + xyz[i], static_cast<double>(get<float>(IMU_GYRO + 4 * i)));
-      set_state(std::string("imu/linear_acceleration.") + xyz[i], static_cast<double>(get<float>(IMU_ACC + 4 * i)));
+      set_state(std::string("imu/linear_acceleration.") + xyz[i],
+        static_cast<double>(get<float>(IMU_ACC + 4 * i)) - accel_bias_[i]);
       set_state(std::string("imu/orientation.") + xyz[i], static_cast<double>(get<float>(IMU_QUAT + 4 + 4 * i)));
     }
     set_state("imu/orientation.w", static_cast<double>(get<float>(IMU_QUAT)));
@@ -367,7 +373,9 @@ private:
   // announce (the SDK's 1024-byte limit plus the 7 header bytes) so a stray packet cannot overrun them.
   std::array<uint8_t, 64> tx_{0xFF, 0xFF, 0xFD, 0x00};
   std::array<uint8_t, 1100> rx_{};
-  std::array<int, 4> profile_{};  // joints acceleration, joints velocity, gripper acceleration, gripper velocity
+  std::array<int, 4> profile_{};
+  // The firmware calibrates only the gyro; the accelerometer's offset is this unit's own (imu_accel_bias).
+  std::array<double, 3> accel_bias_{};  // joints acceleration, joints velocity, gripper acceleration, gripper velocity
   uint8_t heartbeat_ = 0;
   bool active_ = false;
   int read_misses_ = 0, write_misses_ = 0;
