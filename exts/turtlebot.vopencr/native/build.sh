@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 (cd vendor && sha256sum --quiet -c ../VENDOR.sha256) || { echo "vendor sources differ from VENDOR.sha256" >&2; exit 1; }
 V=$(mktemp -d); trap 'rm -rf "$V"' EXIT
 cp -r vendor/. "$V"
-patch -s -p1 -d "$V/turtlebot3_ros2" < turtlebot.patch
+patch -s -p1 -d "$V" < turtlebot.patch
 INC="-Ihal -I$V/Dynamixel2Arduino/src -I$V/IMU -I$V/OLLO -I$V/RC100 -I$V/turtlebot3_ros2/src -I$V/turtlebot3_ros2/include"
 OUT=../bin/libvopencr.so
 mkdir -p ../bin

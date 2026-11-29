@@ -1,6 +1,38 @@
-diff -ru a/include/turtlebot3/open_manipulator_driver.h b/include/turtlebot3/open_manipulator_driver.h
---- a/include/turtlebot3/open_manipulator_driver.h
-+++ b/include/turtlebot3/open_manipulator_driver.h
+diff -ru a/IMU/imu_selector.cpp b/IMU/imu_selector.cpp
+--- a/IMU/imu_selector.cpp
++++ b/IMU/imu_selector.cpp
+@@ -1,5 +1,18 @@
+ #include "imu_selector.h"
+ 
++// turtlebot: accelerometer offset of this board in ADC counts (+-2 g: 16384 per g), removed before anything reads
++// accADC, so /imu's acceleration and the Madgwick orientation both use the corrected value. The firmware calibrates
++// only the gyro. firmware/flash.sh passes the measured values; the virtual board builds with 0.
++#ifndef TB_IMU_ACC_BIAS_X
++#define TB_IMU_ACC_BIAS_X 0
++#endif
++#ifndef TB_IMU_ACC_BIAS_Y
++#define TB_IMU_ACC_BIAS_Y 0
++#endif
++#ifndef TB_IMU_ACC_BIAS_Z
++#define TB_IMU_ACC_BIAS_Z 0
++#endif
++
+ bool cIMUDevice::begin( void )
+ {
+   bool result = false;
+@@ -140,6 +153,9 @@
+       break;
+     default : break;
+   }
++  accADC[0] -= TB_IMU_ACC_BIAS_X;  // turtlebot
++  accADC[1] -= TB_IMU_ACC_BIAS_Y;
++  accADC[2] -= TB_IMU_ACC_BIAS_Z;
+ }
+ 
+ void cIMUDevice::acc_common( void )
+diff -ru a/turtlebot3_ros2/include/turtlebot3/open_manipulator_driver.h b/turtlebot3_ros2/include/turtlebot3/open_manipulator_driver.h
+--- a/turtlebot3_ros2/include/turtlebot3/open_manipulator_driver.h
++++ b/turtlebot3_ros2/include/turtlebot3/open_manipulator_driver.h
 @@ -68,6 +68,9 @@
    bool read_present_position(joint_position_info_t &position_info);
    bool read_present_velocity(joint_velocity_info_t &velocity_info);
@@ -11,9 +43,9 @@ diff -ru a/include/turtlebot3/open_manipulator_driver.h b/include/turtlebot3/ope
    bool read_profile_acceleration(joint_accel_info_t &accel_info);  
    bool read_profile_velocity(joint_accel_info_t &accel_info);  
    bool read_goal_current(joint_current_info_t &current_info);
-diff -ru a/include/turtlebot3/turtlebot3.h b/include/turtlebot3/turtlebot3.h
---- a/include/turtlebot3/turtlebot3.h
-+++ b/include/turtlebot3/turtlebot3.h
+diff -ru a/turtlebot3_ros2/include/turtlebot3/turtlebot3.h b/turtlebot3_ros2/include/turtlebot3/turtlebot3.h
+--- a/turtlebot3_ros2/include/turtlebot3/turtlebot3.h
++++ b/turtlebot3_ros2/include/turtlebot3/turtlebot3.h
 @@ -37,8 +37,10 @@
  #endif
  
@@ -27,9 +59,9 @@ diff -ru a/include/turtlebot3/turtlebot3.h b/include/turtlebot3/turtlebot3.h
  
  namespace TurtleBot3Core{
    void begin(const char* model_name);
-diff -ru a/include/turtlebot3/turtlebot3_motor_driver.h b/include/turtlebot3/turtlebot3_motor_driver.h
---- a/include/turtlebot3/turtlebot3_motor_driver.h
-+++ b/include/turtlebot3/turtlebot3_motor_driver.h
+diff -ru a/turtlebot3_ros2/include/turtlebot3/turtlebot3_motor_driver.h b/turtlebot3_ros2/include/turtlebot3/turtlebot3_motor_driver.h
+--- a/turtlebot3_ros2/include/turtlebot3/turtlebot3_motor_driver.h
++++ b/turtlebot3_ros2/include/turtlebot3/turtlebot3_motor_driver.h
 @@ -51,6 +51,8 @@
    bool read_present_position(int32_t &left_value, int32_t &right_value);
    bool read_present_velocity(int32_t &left_value, int32_t &right_value);
@@ -39,9 +71,9 @@ diff -ru a/include/turtlebot3/turtlebot3_motor_driver.h b/include/turtlebot3/tur
    bool read_profile_acceleration(uint32_t &left_value, uint32_t &right_value);
    
    bool write_velocity(int32_t left_value, int32_t right_value);
-diff -ru a/src/turtlebot3/open_manipulator_driver.cpp b/src/turtlebot3/open_manipulator_driver.cpp
---- a/src/turtlebot3/open_manipulator_driver.cpp
-+++ b/src/turtlebot3/open_manipulator_driver.cpp
+diff -ru a/turtlebot3_ros2/src/turtlebot3/open_manipulator_driver.cpp b/turtlebot3_ros2/src/turtlebot3/open_manipulator_driver.cpp
+--- a/turtlebot3_ros2/src/turtlebot3/open_manipulator_driver.cpp
++++ b/turtlebot3_ros2/src/turtlebot3/open_manipulator_driver.cpp
 @@ -224,6 +224,29 @@
    return ret;
  }
@@ -72,9 +104,9 @@ diff -ru a/src/turtlebot3/open_manipulator_driver.cpp b/src/turtlebot3/open_mani
  bool OpenManipulatorDriver::read_profile_acceleration(joint_accel_info_t &accel_info)
  {
    bool ret = false;
-diff -ru a/src/turtlebot3/turtlebot3.cpp b/src/turtlebot3/turtlebot3.cpp
---- a/src/turtlebot3/turtlebot3.cpp
-+++ b/src/turtlebot3/turtlebot3.cpp
+diff -ru a/turtlebot3_ros2/src/turtlebot3/turtlebot3.cpp b/turtlebot3_ros2/src/turtlebot3/turtlebot3.cpp
+--- a/turtlebot3_ros2/src/turtlebot3/turtlebot3.cpp
++++ b/turtlebot3_ros2/src/turtlebot3/turtlebot3.cpp
 @@ -735,7 +735,6 @@
  void update_motor_status(uint32_t interval_ms)
  {
@@ -134,9 +166,9 @@ diff -ru a/src/turtlebot3/turtlebot3.cpp b/src/turtlebot3/turtlebot3.cpp
        control_items.joint_torque_enable_state = manipulator_driver.get_torque();
      }
    }  
-diff -ru a/src/turtlebot3/turtlebot3_motor_driver.cpp b/src/turtlebot3/turtlebot3_motor_driver.cpp
---- a/src/turtlebot3/turtlebot3_motor_driver.cpp
-+++ b/src/turtlebot3/turtlebot3_motor_driver.cpp
+diff -ru a/turtlebot3_ros2/src/turtlebot3/turtlebot3_motor_driver.cpp b/turtlebot3_ros2/src/turtlebot3/turtlebot3_motor_driver.cpp
+--- a/turtlebot3_ros2/src/turtlebot3/turtlebot3_motor_driver.cpp
++++ b/turtlebot3_ros2/src/turtlebot3/turtlebot3_motor_driver.cpp
 @@ -170,6 +170,25 @@
    return ret;
  }

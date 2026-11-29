@@ -3,7 +3,6 @@
 <robot name="turtlebot3_manipulation" xmlns:xacro="http://www.ros.org/wiki/xacro">
   <xacro:arg name="mock" default="false"/>
   <xacro:arg name="opencr_port" default="/dev/ttyACM0"/>
-  <xacro:arg name="imu_accel_bias" default="0 0 0"/>
   <xacro:include filename="$(find turtlebot_description)/urdf/turtlebot.urdf"/>
 
   <xacro:macro name="joint" params="name command">
@@ -29,8 +28,6 @@
         <param name="joints_profile_velocity">500</param>
         <param name="gripper_profile_acceleration">20</param>
         <param name="gripper_profile_velocity">200</param>
-        <!-- accelerometer offset (m/s^2) subtracted from /imu; the real board's value comes from robot.launch.py -->
-        <param name="imu_accel_bias">$(arg imu_accel_bias)</param>
       </xacro:unless>
     </hardware>
     <xacro:joint name="wheel_left_joint" command="velocity"/>
