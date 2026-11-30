@@ -1,9 +1,10 @@
-"""Results of one run.py run (arm, wheel or stiction): reads <run>/bag and <run>/segments.json, prints every item and writes <run>/summary.json.
+"""Results of one run.py run (arm, wheel, stiction or drive): reads <run>/bag and <run>/segments.json, prints every item and writes <run>/summary.json.
     python3 measure/scripts/analyze.py measure/bags/<yyyy-mm-dd_HHMMSS>_run
     python3 measure/scripts/analyze.py --check      # self-test of the friction fits on synthetic data
 Currents are A (the servo's Present Current); torques use KT below.
 """
 import json
+import math
 import sys
 import warnings
 from pathlib import Path
@@ -243,6 +244,10 @@ def analyze(run):
                        'delay_to_half_s': float(s['t'][half[0]] - cmd[0]) if len(half) and cmd else None}
         summary['wheel'].append(r)
 
+    # drive: odom results are in segments.json (run.py measured them while driving)
+    summary['drive'] = [{k: v for k, v in seg.items() if k not in ('start', 'end')}
+                        for seg in segments if seg['kind'] in ('move', 'tape', 'spin') and 'final' in seg]
+
     t0, t1 = segments[0]['start'], segments[-1]['end']
     log = [m.msg for _, m in msgs.get('/rosout', []) if t0 <= m.stamp.sec + m.stamp.nanosec * 1e-9 <= t1]
     summary['link'] = {'overruns': sum(m.startswith('Overrun detected') for m in log),
@@ -288,6 +293,19 @@ def report(s):
         print(f"wheel {w['linear']} m/s {w['angular']} rad/s  " + ', '.join(
             f"{side} ratio {w[side]['ratio']:.3f} delay {w[side]['delay_to_half_s'] * 1e3:.0f} ms" if w[side]['delay_to_half_s']
             is not None else f'{side} no move' for side in ('left', 'right')))
+    for d in s.get('drive', []):
+        unit = 'rad' if d.get('motion') == 'ang' or d['kind'] == 'spin' else 'm'
+        err = d['final'] - d['target']
+        line = (f"{d['kind']:4s} {unit:3s} target {d['target']:+.3f} at {d['speed']:.2f}/s: stop command at {d['at_stop']:+.4f}, "
+                f"after 1.5 s {d['final']:+.4f} ({err:+.4f}, {err / abs(d['target']) * 100:+.1f} %)")
+        if d.get('tape_mm'):
+            line += (f"; tape {d['tape_mm']:.1f} mm vs odom {d['final'] * 1e3:.1f}: wheel radius x "
+                     f"{d['tape_mm'] / (d['final'] * 1e3):.4f} = {WHEEL_RADIUS * d['tape_mm'] / (d['final'] * 1e3) * 1e3:.2f} mm")
+        if d.get('off_deg') is not None:
+            true = d['target'] + math.radians(d['off_deg'])  # the robot really turned two turns plus the offset
+            line += (f"; turned {math.degrees(true):.1f} deg vs odom {math.degrees(d['final']):.1f}: separation x "
+                     f"{d['final'] / true:.4f} = {WHEEL_SEPARATION * d['final'] / true * 1e3:.1f} mm (radius as set)")
+        print(line)
     if s.get('shake'):
         print('shake (base)  ' + ', '.join(f"{r['kind']} {r['joint']} {r['max_ms2']:.2f}" for r in s['shake'][:5]) + ' m/s2')
     l = s['link']

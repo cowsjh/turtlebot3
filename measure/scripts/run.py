@@ -4,6 +4,9 @@ segments, so analyze.py can compute several items of measure/README.md from the 
     python3 measure/scripts/run.py arm      # arm clear of anything (about 5 min, ends in stow)
     python3 measure/scripts/run.py wheel    # wheels off the floor (about 20 s)
     python3 measure/scripts/run.py stiction # arm clear of anything (about 4 min, ends in stow)
+    python3 measure/scripts/run.py drive    # on the floor, 0.6 m clear ahead and behind (about 3 min; asks for two
+                                            # tape readings, Enter skips; run it in a terminal)
+    add --tape-only to drive for just the tape and spin parts
     add --sim-time against the Isaac virtual robot (mode:=virtual runs on its /clock): segments, holds and the bag
     then use sim time, so the run means the same however fast Isaac goes. --no-camera leaves camera_info out.
 Output: measure/bags/<yyyy-mm-dd_HHMMSS>_<arm|wheel>/ (the bag plus segments.json, the time window of each segment).
@@ -17,8 +20,13 @@ Segments, in order:
             wheel   0.1 m/s and 0.5 rad/s cmd_vel steps: wheel delay and tracking
     stiction creep  per joint, at its sweep pose and at stow, a 0.01 rad/s creep up and down from rest, twice:
                     the current at breakaway (static friction)
+    drive   move    at three speed pairs, 0.15 m and 0.04 m forward and back, 0.35 rad and 0.12 rad each way: drive
+                    until odom shows the target, send zero, wait 1.5 s; odom at the stop command and after (stopping)
+            tape    0.5 m forward at 0.1 m/s, then the distance on a tape (mm): wheel radius
+            spin    two turns in place at 0.5 rad/s, then how far off the start heading (deg, + = ccw): wheel separation
 """
 import json
+import math
 import signal
 import subprocess
 import sys
@@ -31,6 +39,7 @@ import rclpy
 from builtin_interfaces.msg import Duration
 from control_msgs.action import FollowJointTrajectory
 from geometry_msgs.msg import TwistStamped
+from nav_msgs.msg import Odometry
 from std_msgs.msg import Float64MultiArray
 from rclpy.action import ActionClient
 from rclpy.parameter import Parameter
@@ -52,6 +61,10 @@ STEP = 0.3  # rad
 RAW_STEP = 0.1  # rad, small enough that the servo's PWM stays below its limit (P 800 saturates at 0.217 rad)
 DT = 0.1  # s between sweep trajectory points
 CREEP, CREEP_SPEED = 0.03, 0.01  # rad, rad/s: slow enough that the current at breakaway is the static friction
+DRIVE_SPEEDS = ((0.05, 0.3), (0.1, 0.5), (0.2, 1.0))  # (m/s, rad/s)
+DRIVE_MOVES = (('lin', 0.15), ('lin', -0.15), ('ang', 0.35), ('ang', -0.35),
+               ('lin', 0.04), ('lin', -0.04), ('ang', 0.12), ('ang', -0.12))
+SETTLE = 1.5  # s after the stop command
 TOPICS = ['/joint_states', '/arm_controller/controller_state', '/imu', '/odom', '/cmd_vel',
           '/camera/color/camera_info', '/rosout']  # camera_info carries the image stamps without the image data
 
@@ -64,6 +77,14 @@ class Run:
         self.profile = self.node.create_publisher(Float64MultiArray, '/profile_controller/commands', 10)
         self.out = out
         self.segments = []
+        self.sim_time = sim_time
+        self.pose = None  # odom (x, y, yaw)
+        self.node.create_subscription(Odometry, '/odom', self.on_odom, 10)
+
+    def on_odom(self, m):
+        q = m.pose.pose.orientation
+        self.pose = (m.pose.pose.position.x, m.pose.pose.position.y,
+                     math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)))
 
     def now(self):
         return self.node.get_clock().now().nanoseconds * 1e-9
@@ -77,6 +98,7 @@ class Run:
             def __enter__(self):
                 self.start = run.now()
                 print(f'{kind} {info}', flush=True)
+                return info  # results added inside the window go into segments.json
 
             def __exit__(self, *exc):
                 run.segments.append({'kind': kind, 'start': self.start, 'end': run.now(), **info})
@@ -212,11 +234,81 @@ class Run:
                         rclpy.spin_once(self.node, timeout_sec=0.05)
 
 
+    def send(self, linear, angular):
+        msg = TwistStamped()
+        msg.header.stamp = self.node.get_clock().now().to_msg()
+        msg.twist.linear.x, msg.twist.angular.z = linear, angular
+        self.cmd_vel.publish(msg)
+
+    def odom_from(self, p0, kind):
+        """Distance along the start heading (m) or heading change (rad), unwrapped by the caller for turns."""
+        x, y, yaw = self.pose
+        if kind == 'lin':
+            return (x - p0[0]) * math.cos(p0[2]) + (y - p0[1]) * math.sin(p0[2])
+        return math.atan2(math.sin(yaw - p0[2]), math.cos(yaw - p0[2]))
+
+    def drive_to(self, kind, target, speed):
+        """Drive until odom shows the target, send zero, wait SETTLE. Turns count whole revolutions. Returns odom at
+        the stop command and after the wait."""
+        p0, turned, last = self.pose, 0.0, 0.0
+        def travelled():
+            nonlocal turned, last
+            if kind == 'lin':
+                return self.odom_from(p0, kind)
+            d = self.odom_from(p0, kind)
+            turned += math.atan2(math.sin(d - last), math.cos(d - last))
+            last = d
+            return turned
+        while abs(travelled()) < abs(target):
+            self.send(math.copysign(speed, target), 0.0) if kind == 'lin' else self.send(0.0, math.copysign(speed, target))
+            rclpy.spin_once(self.node, timeout_sec=0.02)
+        at_stop = travelled()
+        end = self.now() + SETTLE
+        while self.now() < end:
+            self.send(0.0, 0.0)
+            rclpy.spin_once(self.node, timeout_sec=0.02)
+            travelled()
+        return at_stop, travelled()
+
+    def ask(self, prompt, number=True):
+        """Read a line from the terminal; None in sim, without a terminal, or on Enter."""
+        if self.sim_time or not sys.stdin.isatty():
+            return None
+        try:
+            text = input(prompt).strip()
+        except EOFError:
+            return None
+        return float(text) if text and number else None
+
+    def drive(self, moves=True):
+        end = time.monotonic() + 20.0
+        while self.pose is None:
+            if time.monotonic() > end:
+                sys.exit('no /odom after 20 s')
+            rclpy.spin_once(self.node, timeout_sec=0.1)
+        for linear, angular in DRIVE_SPEEDS if moves else ():
+            for kind, target in DRIVE_MOVES:
+                speed = linear if kind == 'lin' else angular
+                with self.segment('move', motion=kind, target=target, speed=speed) as info:
+                    info['at_stop'], info['final'] = self.drive_to(kind, target, speed)
+                print(f"  odom {info['final']:+.4f} ({info['final'] - target:+.4f})", flush=True)
+        with self.segment('tape', target=0.5, speed=0.1) as info:
+            self.ask('tape: mark the robot position on the floor (a wheel axle edge), Enter to drive 0.5 m', False)
+            info['at_stop'], info['final'] = self.drive_to('lin', 0.5, 0.1)
+            info['tape_mm'] = self.ask(f"odom {info['final'] * 1e3:.1f} mm; distance on the tape (mm, Enter skips): ")
+        self.drive_to('lin', -0.5, 0.1)
+        with self.segment('spin', target=4 * math.pi, speed=0.5) as info:
+            self.ask('spin: line up a mark with the robot heading, Enter to turn twice ccw', False)
+            info['at_stop'], info['final'] = self.drive_to('ang', 4 * math.pi, 0.5)
+            info['off_deg'] = self.ask(f"odom {math.degrees(info['final']):.1f} deg; heading past the mark "
+                                       '(deg, + = further ccw, Enter skips): ')
+
+
 def main():
     args = sys.argv[1:]
-    no_camera, sim_time = '--no-camera' in args, '--sim-time' in args
-    args = [a for a in args if a not in ('--no-camera', '--sim-time')]
-    if args not in (['arm'], ['wheel'], ['stiction']):
+    no_camera, sim_time, tape_only = '--no-camera' in args, '--sim-time' in args, '--tape-only' in args
+    args = [a for a in args if a not in ('--no-camera', '--sim-time', '--tape-only')]
+    if args not in (['arm'], ['wheel'], ['stiction'], ['drive']):
         sys.exit(__doc__)
     mode = args[0]
     topics = [t for t in TOPICS if not (no_camera and t.startswith('/camera'))]
@@ -224,6 +316,7 @@ def main():
     out.mkdir(parents=True)
     bag = subprocess.Popen(['ros2', 'bag', 'record', '-o', str(out / 'bag'), *(['--use-sim-time'] if sim_time else []),
                             '--topics', *topics],
+                           stdin=subprocess.DEVNULL,  # its keyboard controls would take the terminal from ask()
                            stdout=open(out / 'record.log', 'w'), stderr=subprocess.STDOUT)
     rclpy.init()
     try:
@@ -255,6 +348,8 @@ def main():
             for name in JOINTS:
                 run.creep(name)
             run.to(STOW, 5.0)
+        elif mode == 'drive':
+            run.drive(moves=not tape_only)
         else:
             run.still(5.0, arm=False)
             run.wheels()

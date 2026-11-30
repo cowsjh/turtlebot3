@@ -18,7 +18,7 @@ ros2 launch turtlebot_bringup robot.launch.py
 | 4 | 명령–반응 지연, image–joint stamp 차이 | 카메라: `sim/build_robot.py` `CAMERA_LATENCY` 0.035 s (반영, sim 35 ms 확인). 팔·바퀴 지연은 설정 없음 | 100 Hz에서 팔 step 66–121 ms, 바퀴(띄움) 66–81 ms (50 Hz 때 107–154). 로봇 쪽(controller reference → 관절)만 보면 팔 raw 14 ms, step 55 ms 평균이고, sim(sim 시간, GUI)은 19 / 52 ms. Pi bringup은 step이 13 ms 더 길다. camera image가 joint보다 35 ms(Pi 58 ms) 늦게 도착. 바퀴: 서보 속도 PI를 sim에 넣음(`WHEEL_DAMPING` 0.041은 실물 띄운 바퀴 step 8개에 맞춘 P 항, 적분 항은 가상 OpenCR `WHEEL_I_STIFFNESS` 0.05). sim 띄운 바퀴는 board 쓰기부터 반 속도까지 50 ms, overshoot 5 %(실물은 cmd_vel stamp부터 66–81 ms 중 약 35 ms가 board 앞 경로, overshoot 없음). 바닥에서 0.1 m/s 3초 297 mm, 팔을 움직일 때 로봇 이동 1.9 mm(이전에는 바퀴가 위치를 못 잡아 굴렀다). 바닥 측정(7, 8) 때 실물 바닥 응답과 비교한다 | 2026-11-29 |
 | 5 | 서보 bus 주기 | 가상 OpenCR 주기 (반영) | 펌웨어 패치 후 10 ms (read 주기와 같음, 더 세밀하게는 못 잼). USB 왕복 1회 약 2 ms. sim도 10 ms | 2026-11-29 |
 | 6 | Stiffness, damping, armature | `ARM_STIFFNESS`, `ARM_DAMPING`, `ARM_ARMATURE`, `WHEEL_ARMATURE` (반영, Isaac 확인: `reports/2026-11-29 sim arm calibration.md`) | stiffness 약 20 N·m/rad (sim 18.9와 일치). damping 1.04, armature 0.0055 kg·m² (바퀴 0.0020): raw step 16개에 sim drive와 같은 마찰 없는 1자유도 모델을 맞춘 값, 위치 rms 0.10–0.42° (마찰 0.104/0.119를 넣고 맞춘 이전 0.90 / 0.0135는 이 모델에서 0.13–0.50°). 관절별 damping(joint1 0.97, joint2 1.15, joint3 0.99, joint4 1.02)은 rms가 0.06° 안에서만 바뀌고 joint1 overshoot(실물 8–11 %)를 못 만들어 공통값으로 둔다: 실물 joint1은 peak가 늦으면서 overshoot가 있어 스프링·damper 모델 밖이다. raw step peak 시각 joint1 0.38–0.62, joint2 0.22–0.24, joint3 0.19–0.22, joint4 0.25–0.33 s, overshoot 7.6·10–14·0.6–1.4·0–1.6 % | 2026-11-29 |
-| 7 | 바퀴 반지름, track 폭 | `model/turtlebot.urdf`, `controllers.yaml` | | |
+| 7 | 바퀴 반지름, track 폭 | `model/turtlebot.urdf`, `controllers.yaml` (미반영) | 카펫에서 잼(`2026-11-30_205520_drive`, 신뢰 낮음: 바퀴가 자주 헛돈다). odom 505 mm에 실제 전진 470 / 후진 500 mm(두 번 같음), 제자리 두 바퀴 odom 722°에 실제 약 690°(IMU gyro 681°), 회전 중 중심이 90 mm 밀림. 좌우 encoder는 같고 전진 중 방향 변화 0.5°라 반지름·간격이 아니라 미끄러짐으로 본다. 딱딱한 바닥에서 다시 잰다 | 2026-11-30 |
 | 8 | 바닥 마찰, caster 저항 | `MATERIALS` | | |
 | 12 | 전류 크기 | `exts/turtlebot.vopencr` 보정 없음 (`CURRENT_READ` 0.74 삭제) | sweep 위·아래 전류 반합이 URDF 중력의 joint2 0.73, joint3 0.69, joint4 0.55배. 팔 질량은 641 g(URDF 606 g)으로 맞고, 반합이 작은 것은 back-drive 쪽만 큰 마찰 때문이다(11). 방향별 마찰 sim은 보정 없이 반합 중력 joint3 0.337 / 0.323 (실물 0.342 / 0.306) | 2026-11-30 |
 | 11 | 정지마찰 (joint1–4) | `exts/turtlebot.vopencr` `ARM_FRICTION_BACK` (0.85, 0.48), `ARM_FRICTION_LIFT` (0.17, 0.04), `ARM_FRICTION_C` (0.015, 0.01) (반영: PhysX joint friction은 drive에 맞서서 못 쓰고, 가상 OpenCR이 effort로 넣는다. `reports/2026-11-30 arm gear friction.md`) | sweep 자세 / stow 반차: joint1 0.022 / 0.014, joint2 0.248 / 0.051, joint3 0.249 / 0.239, joint4 0.029 / 0.043 N·m. URDF 중력으로 방향을 나누면 back-drive 0.75–1.0 × \|중력 torque\|, 들어 올리는 방향 0.07–0.53 (joint4는 음수였다: URDF link5 무게중심을 (0.055, 0, 0.007) → (0.024, 0, 0.009) m로 옮김). sim 방향별 모델: 반차 joint2 0.225 / 0.042, joint3 0.232 / 0.224 | 2026-11-30 |
@@ -51,12 +51,23 @@ python3 measure/scripts/run.py wheel
 | sweep | 관절마다 0.2·0.5 rad/s로 두 번 왕복 | Coulomb·viscous 마찰 (3), bus 주기 (5) |
 | wheel | `cmd_vel` 0.1 m/s, 0.5 rad/s step (wheel) | 바퀴 지연, 명령 대비 속도 비 |
 | creep | 관절마다 sweep 자세와 stow에서 정지 상태로부터 0.01 rad/s로 위·아래 0.03 rad씩 두 번 (stiction) | 움직이기 시작하는 전류: 정지마찰 (11) |
+| move | 속도 세 쌍(0.05·0.1·0.2 m/s, 0.3·0.5·1.0 rad/s)마다 0.15·0.04 m 전후진, 0.35·0.12 rad 양방향 회전. odom이 목표에 닿으면 0을 보내고 1.5초 뒤 odom을 읽는다 (drive) | 정지 명령 뒤 더 가는 거리와 회전 비대칭 (odom 기준) |
+| tape | 0.1 m/s로 0.5 m 직진 후 줄자로 잰 거리(mm) 입력 (drive) | 바퀴 반지름 (7) |
+| spin | 0.5 rad/s로 제자리 두 바퀴 후 출발 방향 표시에서 벗어난 각도(°) 입력 (drive) | 바퀴 간격 (7) |
 
 정지마찰 (약 4분, 끝나면 stow). 팔 주변을 비운다:
 
 ```bash
 python3 measure/scripts/run.py stiction
 ```
+
+주행 (약 3분, 팔은 stow 그대로). 바닥에 놓고 앞뒤로 0.6 m씩 비운다. tape와 spin에서 멈추고 바닥 표시를 기다린다. 줄자 값과 각도를 입력하고, Enter만 누르면 건너뛴다. move의 오차는 odom 기준이라 바퀴 반지름·간격 오차는 tape와 spin에서만 드러난다:
+
+```bash
+python3 measure/scripts/run.py drive
+```
+
+입력을 받으므로 터미널에서 직접 실행한다(터미널이 아니면 tape·spin 입력을 건너뛴다). tape와 spin만 다시 하려면 `--tape-only`를 붙인다.
 
 카메라 `camera_info`도 같이 녹화해 intrinsic과 image–joint stamp 차이(4)를 낸다. 영상은 크기 때문에 녹화하지 않는다.
 
