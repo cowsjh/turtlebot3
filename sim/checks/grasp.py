@@ -134,18 +134,22 @@ def arm(q):
 
 
 def gripper(opening):
-    goal[4] = int(round(opening / -0.015 / TICK + 2048))
+    goal[4] = int(round((opening + 0.0033) / -0.015 / TICK + 2048))  # the plugin's mapping
     write(200, '5i2B', *goal, 0, 1)
 
 
 def finger():
-    return (read(224, '5i')[4] - 2048) * TICK * -0.015
+    return (read(224, '5i')[4] - 2048) * TICK * -0.015 - 0.0033
 
 
 beat(50)
 goal[:] = list(read(224, '5i'))  # start from where the servos are
 write(340, 'h', 80)  # gripper Goal Current, as the plugin writes it
 write(343, 'B', 1)
+write(300, 'i', 20)  # gripper profile acceleration and velocity, as the plugin writes them (an instant close
+write(305, 'B', 1)  # knocks the cube askew: one finger lands first and turns it ~26 deg)
+write(324, 'i', 200)
+write(329, 'B', 1)
 gripper(0.015)
 arm(PRE)
 beat(500)
@@ -154,7 +158,7 @@ beat(400)
 place_cube(gripper_centre())  # one pose source for the gripper and the cube
 beat(100)
 c0 = cube_pos()
-gripper(-0.0019)
+gripper(-0.0063)
 beat(200)
 print(f'closed: finger {finger() * 1e3:.1f} mm (contact at {(CUBE / 2 - 0.0098) * 1e3:.1f}), gripper current '
       f'{read(264, "5h")[4]} units (Goal Current 80)', flush=True)

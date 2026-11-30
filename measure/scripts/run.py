@@ -7,6 +7,8 @@ segments, so analyze.py can compute several items of measure/README.md from the 
     python3 measure/scripts/run.py drive    # on the floor, 0.6 m clear ahead and behind (about 3 min; asks for two
                                             # tape readings, Enter skips; run it in a terminal)
     add --tape-only to drive for just the tape and spin parts
+    python3 measure/scripts/run.py gripper  # nothing between the fingers, a caliper at hand (asks for six gaps)
+    python3 measure/scripts/run.py wheel_full  # wheels off the floor (about 2.5 min)
     add --sim-time against the Isaac virtual robot (mode:=virtual runs on its /clock): segments, holds and the bag
     then use sim time, so the run means the same however fast Isaac goes. --no-camera leaves camera_info out.
 Output: measure/bags/<yyyy-mm-dd_HHMMSS>_<arm|wheel>/ (the bag plus segments.json, the time window of each segment).
@@ -24,6 +26,10 @@ Segments, in order:
                     until odom shows the target, send zero, wait 1.5 s; odom at the stop command and after (stopping)
             tape    0.5 m forward at 0.1 m/s, then the distance on a tape (mm): wheel radius
             spin    two turns in place at 0.5 rad/s, then how far off the start heading (deg, + = ccw): wheel separation
+    wheel_full wcmd cmd_vel profiles at 50 Hz: linear and angular steps (slow to the 0.26 m/s / 1.82 rad/s caps,
+                    and back), ramps, a reversal, sines at 0.5 and 2 Hz, 30 s at 0.1 m/s: wheel tracking
+    gripper grip    the gripper at six joint positions from open to closed, then the gap between the finger pads on a
+                    caliper (mm): finger travel per servo angle
 """
 import json
 import math
@@ -39,6 +45,7 @@ import rclpy
 from builtin_interfaces.msg import Duration
 from control_msgs.action import FollowJointTrajectory
 from geometry_msgs.msg import TwistStamped
+from sensor_msgs.msg import JointState
 from nav_msgs.msg import Odometry
 from std_msgs.msg import Float64MultiArray
 from rclpy.action import ActionClient
@@ -65,6 +72,17 @@ DRIVE_SPEEDS = ((0.05, 0.3), (0.1, 0.5), (0.2, 1.0))  # (m/s, rad/s)
 DRIVE_MOVES = (('lin', 0.15), ('lin', -0.15), ('ang', 0.35), ('ang', -0.35),
                ('lin', 0.04), ('lin', -0.04), ('ang', 0.12), ('ang', -0.12))
 SETTLE = 1.5  # s after the stop command
+WHEEL_PROFILES = (  # (name, linear or angular, duration s, f(t) -> value)
+    *((f'step lin {v:+.2f}', 'lin', 4.0, lambda t, v=v: v if t < 2.5 else 0.0) for v in (0.02, 0.05, 0.1, 0.2, 0.26, -0.1)),
+    *((f'step ang {w:+.2f}', 'ang', 4.0, lambda t, w=w: w if t < 2.5 else 0.0) for w in (0.3, 1.0, 1.82, -1.0)),
+    ('ramp lin 2 s', 'lin', 6.0, lambda t: 0.26 * min(t / 2, 1.0) if t < 3 else 0.26 * max(1 - (t - 3) / 2, 0.0)),
+    ('ramp lin 1 s', 'lin', 4.0, lambda t: 0.26 * min(t, 1.0) if t < 2 else 0.26 * max(1 - (t - 2), 0.0)),
+    ('reverse lin', 'lin', 5.5, lambda t: 0.15 if t < 2 else (-0.15 if t < 4 else 0.0)),
+    ('sine lin 0.5 Hz', 'lin', 7.0, lambda t: 0.1 * math.sin(math.pi * t) if t < 6 else 0.0),
+    ('sine lin 2 Hz', 'lin', 4.0, lambda t: 0.1 * math.sin(4 * math.pi * t) if t < 3 else 0.0),
+    ('long lin 0.10', 'lin', 31.5, lambda t: 0.1 if t < 30 else 0.0),
+)
+GRIPPER_STEPS = (0.0229, 0.020, 0.015, 0.010, 0.005, 0.0, -0.0063)  # gripper_left_joint, m (URDF range)
 TOPICS = ['/joint_states', '/arm_controller/controller_state', '/imu', '/odom', '/cmd_vel',
           '/camera/color/camera_info', '/rosout']  # camera_info carries the image stamps without the image data
 
@@ -73,6 +91,9 @@ class Run:
     def __init__(self, out, sim_time=False):
         self.node = rclpy.create_node('measure_run', parameter_overrides=[Parameter('use_sim_time', value=sim_time)])
         self.arm = ActionClient(self.node, FollowJointTrajectory, '/arm_controller/follow_joint_trajectory')
+        self.hand = ActionClient(self.node, FollowJointTrajectory, '/gripper_controller/follow_joint_trajectory')
+        self.joints = {}
+        self.node.create_subscription(JointState, '/joint_states', lambda m: self.joints.update(zip(m.name, m.position)), 10)
         self.cmd_vel = self.node.create_publisher(TwistStamped, '/cmd_vel', 10)
         self.profile = self.node.create_publisher(Float64MultiArray, '/profile_controller/commands', 10)
         self.out = out
@@ -105,15 +126,16 @@ class Run:
                 (run.out / 'segments.json').write_text(json.dumps(run.segments, indent=1))
         return Window()
 
-    def move(self, points):
-        if not self.arm.wait_for_server(timeout_sec=20.0):
-            sys.exit('no /arm_controller/follow_joint_trajectory: is the robot up?')
+    def move(self, points, client=None, joints=JOINTS):
+        client = client or self.arm
+        if not client.wait_for_server(timeout_sec=20.0):
+            sys.exit('no trajectory action server: is the robot up?')
         goal = FollowJointTrajectory.Goal()
-        goal.trajectory.joint_names = JOINTS
+        goal.trajectory.joint_names = joints
         goal.trajectory.points = [JointTrajectoryPoint(positions=list(q), velocities=list(v),
                                                        time_from_start=Duration(sec=int(t), nanosec=int(t % 1 * 1e9)))
                                   for q, v, t in points]
-        handle = self.arm.send_goal_async(goal)
+        handle = client.send_goal_async(goal)
         rclpy.spin_until_future_complete(self.node, handle)
         if not handle.result().accepted:
             sys.exit('trajectory rejected')
@@ -304,11 +326,30 @@ class Run:
                                        '(deg, + = further ccw, Enter skips): ')
 
 
+    def wheel_full(self):
+        for name, kind, seconds, f in WHEEL_PROFILES:
+            with self.segment('wcmd', name=name, motion=kind):
+                t0 = self.now()
+                while (t := self.now() - t0) < seconds:
+                    self.send(f(t), 0.0) if kind == 'lin' else self.send(0.0, f(t))
+                    rclpy.spin_once(self.node, timeout_sec=0.02)
+
+    def gripper(self):
+        for target in GRIPPER_STEPS:
+            with self.segment('grip', target=target) as info:
+                self.move([([target], [0.0], 2.0)], self.hand, ['gripper_left_joint'])
+                self.hold(1.0)
+                info['present'] = self.joints.get('gripper_left_joint')
+                info['gap_mm'] = self.ask(f"gripper_left_joint {info['present']:+.4f} m; gap between the finger pads "
+                                          '(mm, Enter skips): ')
+        self.move([([0.0], [0.0], 2.0)], self.hand, ['gripper_left_joint'])
+
+
 def main():
     args = sys.argv[1:]
     no_camera, sim_time, tape_only = '--no-camera' in args, '--sim-time' in args, '--tape-only' in args
     args = [a for a in args if a not in ('--no-camera', '--sim-time', '--tape-only')]
-    if args not in (['arm'], ['wheel'], ['stiction'], ['drive']):
+    if args not in (['arm'], ['wheel'], ['stiction'], ['drive'], ['gripper'], ['wheel_full']):
         sys.exit(__doc__)
     mode = args[0]
     topics = [t for t in TOPICS if not (no_camera and t.startswith('/camera'))]
@@ -350,6 +391,11 @@ def main():
             run.to(STOW, 5.0)
         elif mode == 'drive':
             run.drive(moves=not tape_only)
+        elif mode == 'gripper':
+            run.gripper()
+        elif mode == 'wheel_full':
+            run.still(3.0, arm=False)
+            run.wheel_full()
         else:
             run.still(5.0, arm=False)
             run.wheels()

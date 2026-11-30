@@ -14,6 +14,7 @@ import numpy as np
 warnings.filterwarnings('ignore', 'Use read_next_ext', DeprecationWarning)
 KT = 1.78  # Nm/A, XM430-W350 stall 4.1 Nm / 2.3 A at 12 V (approximate at low current)
 TICK = 2 * np.pi / 4096  # rad
+GRIPPER_M_PER_RAD, GRIPPER_ZERO_M = -0.015, -0.0033  # the plugin's finger travel per servo angle and its zero
 WHEEL_RADIUS, WHEEL_SEPARATION = 0.0325, 0.287  # controllers.yaml radius (cmd_vel -> wheel speed, odom), firmware separation
 def read_bag(path):
     import rosbag2_py
@@ -247,6 +248,14 @@ def analyze(run):
     # drive: odom results are in segments.json (run.py measured them while driving)
     summary['drive'] = [{k: v for k, v in seg.items() if k not in ('start', 'end')}
                         for seg in segments if seg['kind'] in ('move', 'tape', 'spin') and 'final' in seg]
+    grips = [s for s in segments if s['kind'] == 'grip' and s.get('gap_mm') is not None and s.get('present') is not None]
+    if len(grips) >= 2:  # gap vs servo angle (the plugin's -0.015 m/rad undone): mm per rad and the closed angle
+        angle = (np.array([g['present'] for g in grips]) - GRIPPER_ZERO_M) / GRIPPER_M_PER_RAD
+        gap = np.array([g['gap_mm'] for g in grips])
+        k, c = np.polyfit(angle, gap, 1)
+        summary['gripper'] = {'points': [(g['present'], g['gap_mm']) for g in grips], 'mm_per_rad': float(k),
+                              'gap_at_zero_mm': float(c), 'residual_mm': float(np.std(gap - (k * angle + c))),
+                              'urdf_gap_mm': [2 * (g['present'] + 0.0098) * 1e3 for g in grips]}
 
     t0, t1 = segments[0]['start'], segments[-1]['end']
     log = [m.msg for _, m in msgs.get('/rosout', []) if t0 <= m.stamp.sec + m.stamp.nanosec * 1e-9 <= t1]
@@ -306,6 +315,12 @@ def report(s):
             line += (f"; turned {math.degrees(true):.1f} deg vs odom {math.degrees(d['final']):.1f}: separation x "
                      f"{d['final'] / true:.4f} = {WHEEL_SEPARATION * d['final'] / true * 1e3:.1f} mm (radius as set)")
         print(line)
+    if s.get('gripper'):
+        g = s['gripper']
+        for (pos, gap), model in zip(g['points'], g['urdf_gap_mm']):
+            print(f'gripper       joint {pos:+.4f} m: caliper {gap:.1f} mm, URDF pads {model:.1f} mm')
+        print(f"gripper       {g['mm_per_rad']:.2f} mm gap per servo rad (URDF {2 * GRIPPER_M_PER_RAD * 1e3:.1f}), "
+              f"{g['gap_at_zero_mm']:.1f} mm at servo angle 0 (URDF {2 * (GRIPPER_ZERO_M + 0.0098) * 1e3:.1f}), residual {g['residual_mm']:.2f} mm")
     if s.get('shake'):
         print('shake (base)  ' + ', '.join(f"{r['kind']} {r['joint']} {r['max_ms2']:.2f}" for r in s['shake'][:5]) + ' m/s2')
     l = s['link']

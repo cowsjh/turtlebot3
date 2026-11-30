@@ -17,6 +17,7 @@ parser.add_argument('--scene', type=Path, default=HERE / 'scene.usda')
 parser.add_argument('--headless', action='store_true')
 parser.add_argument('--fast', action='store_true',
                     help='no real-time cap: the robot side runs on /clock, so a run (data collection) can go faster')
+parser.add_argument('--lift', action='store_true', help='hold the robot 5 cm up (wheels off the floor), as on a box')
 args = parser.parse_args()
 
 from isaacsim import SimulationApp  # noqa: E402
@@ -35,6 +36,16 @@ try:
     # Viewport clicks pass through the floor (session-only; Stage window selection still works).
     omni.usd.get_context().set_pickable('/World/Environment/GroundPlane', False)
     from isaacsim.core.rendering_manager import RenderingManager
+    if args.lift:  # a fixed joint to the world at the base, 5 cm up (as sim/checks/wheels.py LIFT=1)
+        from pxr import Gf, Usd, UsdGeom, UsdPhysics
+        stage = omni.usd.get_context().get_stage()
+        base = next(p for p in Usd.PrimRange(stage.GetPrimAtPath('/World/Robot')) if p.GetName() == 'base_footprint')
+        op = next(o for o in UsdGeom.Xformable(stage.GetPrimAtPath('/World/Robot')).GetOrderedXformOps()
+                  if o.GetOpName() == 'xformOp:translate')
+        op.Set(op.Get() + Gf.Vec3d(0, 0, 0.05))
+        joint = UsdPhysics.FixedJoint.Define(stage, '/World/lift_joint')
+        joint.CreateBody1Rel().SetTargets([base.GetPath()])
+        joint.CreateLocalPos0Attr(Gf.Vec3f(*UsdGeom.XformCache().GetLocalToWorldTransform(base).ExtractTranslation()))
     # One app update = 10 ms of physics (two 200 Hz steps, physxScene:timeStepsPerSecond), the period of the board
     # and of ros2_control. Everything robot-side runs on that physics time (/clock, use_sim_time), so a slow update
     # (GUI, cameras) slows the run down but does not change the robot's timing.

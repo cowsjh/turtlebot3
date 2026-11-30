@@ -21,19 +21,21 @@ from .native import Board
 
 WHEELS = ['wheel_left_joint', 'wheel_right_joint']
 ARM = ['joint1', 'joint2', 'joint3', 'joint4', 'gripper_left_joint']
-# Gripper servo angle -> finger travel. ponytail: the plugin's RAD_TO_METER (-0.015 m/rad) taken as the real
-# linkage; measure finger opening vs servo ticks on the robot and replace.
-GRIPPER_M_PER_RAD = -0.015
+# Gripper servo angle -> finger travel (one finger) and the finger position at servo angle 0, as the plugin has them:
+# caliper gaps between the pads (measure/, 2026-11-30) are the URDF's (2 (joint + 9.8 mm)) less 6.6 mm from 0.010 to
+# 0.025 m. ponytail: one offset; the real gap stays wider below joint 0.002 (15 mm at the closed stop).
+GRIPPER_M_PER_RAD, GRIPPER_ZERO_M = -0.015, -0.0033
 G = 9.80665
 GRIPPER_N_PER_A = 73.5  # finger force per servo current, grip test 2026-10-28 (see build_robot.py)
 KT = 4.1 / 2.3  # Nm/A at the output shaft, XM430-W350 stall torque / stall current at 12 V (e-Manual)
 # Wheel servo velocity PI: the asset's velocity drive is the P term (sim/build_robot.py WHEEL_DAMPING); this is the I
 # term, a torque on the lag of the wheel's multi-turn angle behind the integral of the command. It keeps the commanded
-# speed under load and the robot still when the arm swings (sim/checks/wheels.py, 2026-11-30: 297 mm in 3 s at 0.1 m/s
-# on the floor, 1.9 mm of travel while the arm reaches out and back; without it the robot rolled). 0.05 Nm/rad: the
-# lifted wheel overshoots 5 % (0.1: 9 %, the real one none). An effort, not a drive position target: Isaac wraps the
-# wheel angle to +-pi, and a target across the wrap kicked the wheel to 1.8 x its speed once a turn.
-WHEEL_I_STIFFNESS = 0.05  # Nm/rad
+# speed under load and the robot still when the arm swings (sim/checks/wheels.py: 2.1 mm of travel while the arm
+# reaches out and back; without it the robot rolled). 0.02 Nm/rad: the real lifted wheels do not overshoot (cmd_vel
+# steps, ramps and sines, 2026-11-30); the lifted sim wheel overshoots 2 % (0.05: 5 %, 0.01: 1.3 % but 0.957 of the
+# speed on the floor). An effort, not a drive position target: Isaac wraps the wheel angle to +-pi, and a target
+# across the wrap kicked the wheel to 1.8 x its speed once a turn.
+WHEEL_I_STIFFNESS = 0.02  # Nm/rad
 WHEEL_MAX_EFFORT = 3.0  # Nm, the drive's cap (XM430-W210 stall)
 # Arm gear friction as an explicit effort (joint1-4). PhysX joint friction cannot stand in for it: it acts against the
 # drive, not the motion, so on a gravity-loaded joint it adds to gravity and the arm sags more (friction probe,
@@ -94,7 +96,7 @@ class Plant:
         return self.rng.normal(0, self.gyro_bias_std, 3), self.rng.normal(0, self.acc_bias_std, 3)
 
     def servo_angles(self, pos):
-        return [float(pos[i]) for i in self.ai[:4]] + [float(pos[self.ai[4]]) / GRIPPER_M_PER_RAD]
+        return [float(pos[i]) for i in self.ai[:4]] + [(float(pos[self.ai[4]]) - GRIPPER_ZERO_M) / GRIPPER_M_PER_RAD]
 
     def apply(self, wheel_vel, servo_pos, torque, dt):
         if list(torque) != self.torque:  # Torque Enable 0: no position hold, the arm sags
@@ -105,7 +107,7 @@ class Plant:
             self.body.set_dof_gains(0.0, self.wheel_kd * on[:2], dof_indices=self.wheel_dofs, update_default_gains=False)
             self.body.set_dof_gains(self.kp * on[2:], self.kd, dof_indices=self.arm_dofs, update_default_gains=False)
         self.step_target = self.arm_target  # this callback runs before the step: measure() sees the previous one
-        self.arm_target = np.array(list(servo_pos[:4]) + [servo_pos[4] * GRIPPER_M_PER_RAD])
+        self.arm_target = np.array(list(servo_pos[:4]) + [servo_pos[4] * GRIPPER_M_PER_RAD + GRIPPER_ZERO_M])
         # Wheel servo velocity PI: the drive's velocity target (P) plus the I term on the multi-turn count. Torque
         # off (or before the first state) the integral starts again from where the wheel is.
         if self.wheel_ref is None or not all(self.torque[:2]):

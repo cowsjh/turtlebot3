@@ -47,9 +47,14 @@ constexpr double TICK_TO_RAD = 2.0 * M_PI / 4096.0;
 constexpr double ZERO_TICK = 2048.0;  // arm servos: 0 rad at the middle of 0..4096
 constexpr double VELOCITY_UNIT = 0.229 * 2.0 * M_PI / 60.0;  // 0.229 rpm -> rad/s
 constexpr double CURRENT_UNIT = 0.00269;  // 2.69 mA -> A
-constexpr double GRIPPER_M_PER_RAD = -0.015;  // gripper servo angle -> finger travel
+// gripper servo angle -> finger travel (one finger) and the finger position at servo angle 0: caliper gaps between
+// the pads (measure/, 2026-11-30) are the URDF's (2 (joint + 9.8 mm)) less 6.6 mm from 0.010 to 0.025 m
+constexpr double GRIPPER_M_PER_RAD = -0.015, GRIPPER_ZERO_M = -0.0033;
 constexpr int16_t GRIPPER_GOAL_CURRENT = 80;
 constexpr double WHEEL_RADIUS = 0.033, WHEEL_SEPARATION = 0.287;  // the firmware's Waffle Pi values
+// Wheel speed cap, m/s at the firmware's radius: the servo's 330 units / the firmware's 1263.63 units per m/s, less the
+// twist's rounding (0.5 cm/s + 0.5 crad/s x 0.1435 m)
+constexpr double WHEEL_MAX_MPS = 330 / 1263.632956882 - 0.0058;
 // Failed cycles in a row before the hardware reports ERROR (100 ms at the 100 Hz update rate). An ERROR makes the
 // controller manager deactivate the hardware and stop every controller, so one lost USB packet must not end the run.
 // The firmware stops the wheels by itself after 500 ms without a heartbeat.
@@ -198,16 +203,24 @@ public:
   {
     heartbeat();
     // The firmware takes a body twist (cm/s, crad/s) and does the wheel kinematics itself.
-    const double left = get_command("wheel_left_joint/velocity") * WHEEL_RADIUS;
-    const double right = get_command("wheel_right_joint/velocity") * WHEEL_RADIUS;
+    double left = get_command("wheel_left_joint/velocity") * WHEEL_RADIUS;
+    double right = get_command("wheel_right_joint/velocity") * WHEEL_RADIUS;
+    // A wheel goal over the XM430-W210's Velocity Limit (330 x 0.229 rpm) is refused by the servo, which then stops:
+    // the firmware clamps at 337 only. Both wheels scale down together (same path curvature) to stay under it
+    // (lifted wheels, 2026-11-30: 1.78 rad/s turned, 1.80 rad/s stood still).
+    const double fastest = std::max(std::abs(left), std::abs(right));
+    if (fastest > WHEEL_MAX_MPS) {
+      left *= WHEEL_MAX_MPS / fastest;
+      right *= WHEEL_MAX_MPS / fastest;
+    }
     std::array<int32_t, 6> twist{};
-    twist[0] = static_cast<int32_t>((left + right) / 2.0 * 100);
-    twist[5] = static_cast<int32_t>((right - left) / WHEEL_SEPARATION * 100);
+    twist[0] = static_cast<int32_t>(std::lround((left + right) / 2.0 * 100));  // rounded: truncation lost ~0.5 cm/s
+    twist[5] = static_cast<int32_t>(std::lround((right - left) / WHEEL_SEPARATION * 100));
     std::array<int32_t, 5> goal{};
     for (size_t i = 0; i < ARM.size(); ++i) {
       goal[i] = to_tick(get_command(std::string(ARM[i]) + "/position"));
     }
-    goal[4] = to_tick(get_command("gripper_left_joint/position") / GRIPPER_M_PER_RAD);
+    goal[4] = to_tick((get_command("gripper_left_joint/position") - GRIPPER_ZERO_M) / GRIPPER_M_PER_RAD);
     // Only changes go to the board: every goal write makes the firmware write the servos (a sync write for the
     // joints, a single write for the gripper) inside its loop, and a resting robot needs none. The goals and their
     // two write flags are one write; a flag of 0 leaves that part alone. The heartbeat still goes every cycle.
@@ -249,7 +262,7 @@ private:
   }
   double present_gripper() const
   {
-    return (get<int32_t>(PRESENT_POSITION + 16) - ZERO_TICK) * TICK_TO_RAD * GRIPPER_M_PER_RAD;
+    return (get<int32_t>(PRESENT_POSITION + 16) - ZERO_TICK) * TICK_TO_RAD * GRIPPER_M_PER_RAD + GRIPPER_ZERO_M;
   }
 
   // Little-endian control table items, like the board (x86 and aarch64 SBCs alike).
