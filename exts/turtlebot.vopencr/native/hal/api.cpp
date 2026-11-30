@@ -63,6 +63,10 @@ VO_API int vo_start(const char *port, const double *start_joints, int kinematic)
   running = true;
   fw = std::thread([] {
     setup();
+    // setup() returned: the board answers on the port from now on, so the SBC-side bringup can start
+    fprintf(stderr, "[vopencr] \033[1;32mSIM READY\033[0m: firmware booted on %s, start the bringup now\n",
+            link_path.c_str());
+    fflush(stderr);
     int64_t last = sim::clock_us();
     while (running) {
       const int64_t now = sim::clock_us();
