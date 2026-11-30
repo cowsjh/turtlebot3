@@ -54,7 +54,8 @@ ARM_ARMATURE = 0.0055      # kg.m^2
 # gear friction holds the arm up (stow sag 0.43-1.14 deg vs 1.42 deg from gravity / stiffness), but PhysX joint friction
 # opposes the drive, not the motion: on a joint the drive holds against gravity it adds to the sag (joint3 at stow
 # 1.44 deg without friction, 1.97 with 0.17 Nm, 1.9-2.5 deg chattering with static 0.36 > dynamic 0.17; headless
-# probe 2026-11-29). So none: the sim sags as the frictionless real arm would, 1.5-4.4 mm more at the gripper.
+# probe 2026-11-29). So none here: the virtual OpenCR puts the real gears' directional friction on the arm as an
+# explicit effort (exts/turtlebot.vopencr ARM_FRICTION_*, reports/2026-11-30 arm gear friction.md).
 ARM_FRICTION = {}
 # Gripper (XM430-W350 on the rack, 0.015 m per rad; the plugin writes Goal Current 80 = 0.215 A, current-based position
 # mode set in the servo's EEPROM). Force cap = 0.215 A * 73.5 N/A per finger, from a grip test on another XM430-W350

@@ -27,11 +27,6 @@ GRIPPER_M_PER_RAD = -0.015
 G = 9.80665
 GRIPPER_N_PER_A = 73.5  # finger force per servo current, grip test 2026-10-28 (see build_robot.py)
 KT = 4.1 / 2.3  # Nm/A at the output shaft, XM430-W350 stall torque / stall current at 12 V (e-Manual)
-# The real arm's Present Current reads 0.74 x the URDF torque: gravity from the two sweep directions at 0.2-0.5 rad/s is
-# 0.75-0.80 (joint2), 0.68-0.73 (joint3), 0.60 (joint4) of the URDF's (measure/, 2026-11-29). A low Kt at small
-# current or a heavy URDF; no scale here to tell which. The arm currents are scaled so /joint_states effort reads as on
-# the real robot (the physics keeps the URDF torque). ponytail: one factor for joint1-4; per joint if a policy uses it.
-CURRENT_READ = 0.74
 # Wheel servo velocity PI: the asset's velocity drive is the P term (sim/build_robot.py WHEEL_DAMPING); this is the I
 # term, a torque on the lag of the wheel's multi-turn angle behind the integral of the command. It keeps the commanded
 # speed under load and the robot still when the arm swings (sim/checks/wheels.py, 2026-11-30: 297 mm in 3 s at 0.1 m/s
@@ -40,6 +35,22 @@ CURRENT_READ = 0.74
 # wheel angle to +-pi, and a target across the wrap kicked the wheel to 1.8 x its speed once a turn.
 WHEEL_I_STIFFNESS = 0.05  # Nm/rad
 WHEEL_MAX_EFFORT = 3.0  # Nm, the drive's cap (XM430-W210 stall)
+# Arm gear friction as an explicit effort (joint1-4). PhysX joint friction cannot stand in for it: it acts against the
+# drive, not the motion, so on a gravity-loaded joint it adds to gravity and the arm sags more (friction probe,
+# 2026-11-29). The real gears' friction is directional (the "directional" model of Duclusaud et al. 2024,
+# arXiv 2410.08650) and scales with the gravity load: when gravity back-drives the joint the gears hold 0.73-1.0 x the
+# gravity torque at rest and ~0.48 x while moving; when the servo lifts there is little (0.17 x at rest, 0.04 x moving;
+# means over joint2-4). From the real creeps and sweeps (Present Current x Kt 1.78) against the URDF gravity with the
+# moved link5 COM (reports/2026-11-30 arm gear friction.md). (static, sliding) x |gravity torque|, plus a constant
+# (joint1 has no load):
+ARM_FRICTION_BACK = (0.85, 0.48)
+ARM_FRICTION_LIFT = (0.17, 0.04)
+ARM_FRICTION_C = (0.015, 0.01)  # Nm
+ARM_STICK_VEL = 0.01  # rad/s: a slipping joint slower than this sticks again
+# The stick spring: stiff against the servo's 18.9 Nm/rad (0.1 deg at the limit) and inside the explicit-step limits of
+# the lightest joint (armature 0.0055 kg m^2 at 200 Hz: stiffness < 880, damping < 2.2)
+ARM_STICK_STIFFNESS = 100.0  # Nm/rad
+ARM_STICK_DAMPING = 0.3  # Nm s/rad
 SIM_TIME = '/turtlebot/sim_time'  # carb setting: physics time after the step in progress, read by turtlebot.sensors
 
 
@@ -62,6 +73,7 @@ class Plant:
         self.wi = [names.index(n) for n in WHEELS]
         self.ai = [names.index(n) for n in ARM]
         self.wheel_dofs, self.arm_dofs = body.get_dof_indices(WHEELS), body.get_dof_indices(ARM)
+        self.joint_dofs = body.get_dof_indices(ARM[:4])
         self.wheel_raw, self.wheel_turns = None, None  # multi-turn wheel encoder (Isaac wraps the angle)
         # Servo Present Current = the implicit PD drive's effort / KT, recomputed from the gains (the tensor API only
         # reports applied efforts, not drive forces). ponytail: wheels report 0 A (the HAL takes arm currents only).
@@ -69,7 +81,11 @@ class Plant:
         self.kp, self.kd = kp.numpy()[0], kd.numpy()[0]
         self.max_effort = body.get_dof_max_efforts(dof_indices=self.arm_dofs).numpy()[0]
         self.arm_target = self.step_target = None  # step_target: the target the last physics step ran on
-        self.arm_q = None  # arm joint positions at the previous step, for the velocity
+        self.arm_q = self.arm_qd = None  # arm joint positions at the previous step, for the velocity
+        self.anchor = self.slipping = None  # gear friction state (arm_friction)
+        # Gravity compensation forces: a floating base puts the 6 root-wrench columns first
+        width = body.get_dof_gravity_compensation_forces().numpy().shape[1]
+        self.gravity_cols = [i + width - len(names) for i in self.ai[:4]]
         self.torque = [1] * 7  # Torque Enable of the 7 servos as the drives have it (the asset starts holding)
         self.wheel_kd = body.get_dof_gains(dof_indices=self.wheel_dofs)[1].numpy()[0]
         self.wheel_ref = None  # integral of the wheel velocity commands [rad, multi-turn]: the servo's I-term target
@@ -102,6 +118,36 @@ class Plant:
             self.body.set_dof_efforts(effort, dof_indices=self.wheel_dofs)
         self.body.set_dof_velocity_targets(list(wheel_vel), dof_indices=self.wheel_dofs)
         self.body.set_dof_position_targets(list(self.arm_target), dof_indices=self.arm_dofs)
+        if self.arm_q is not None:
+            self.body.set_dof_efforts(self.arm_friction(), dof_indices=self.joint_dofs)
+
+    def arm_friction(self):
+        """Gear friction on joint1-4, an elasto-plastic (stick anchor) model: the gears hold the joint at an anchor
+        through a stiff spring capped at the static limit; past it the joint slips and the anchor trails it at the
+        sliding limit until the joint stops again. A sign(velocity) switch chattered at 0.1 rad/s here (low inertia,
+        explicit effort at 200 Hz) around the frictionless sag. The limit on the side that holds the joint up against
+        gravity is the back-drive one, on the other side the lift one. Also with the torque off: the gears are still
+        there."""
+        q, qd = self.arm_q[:4], self.arm_qd[:4]
+        gravity = self.body.get_dof_gravity_compensation_forces(dof_indices=self.gravity_cols).numpy()[0]
+        if self.anchor is None:
+            self.anchor, self.slipping = q.copy(), np.zeros(4, bool)
+        self.slipping &= np.abs(qd) >= ARM_STICK_VEL
+        spring = ARM_STICK_STIFFNESS * (self.anchor - q) - ARM_STICK_DAMPING * qd
+
+        def limit(slipping):
+            back = np.where(slipping, ARM_FRICTION_BACK[1], ARM_FRICTION_BACK[0])
+            lift = np.where(slipping, ARM_FRICTION_LIFT[1], ARM_FRICTION_LIFT[0])
+            c = np.where(slipping, ARM_FRICTION_C[1], ARM_FRICTION_C[0])
+            holding = np.sign(spring) == np.sign(gravity)  # friction pushing the way the servo holds gravity
+            return c + np.where(holding, back, lift) * np.abs(gravity)
+
+        self.slipping |= np.abs(spring) > limit(self.slipping)
+        cap = limit(self.slipping)
+        friction = np.clip(spring, -cap, cap)
+        self.anchor = np.where(np.abs(spring) > cap, q + (friction + ARM_STICK_DAMPING * qd) / ARM_STICK_STIFFNESS,
+                               self.anchor)
+        return [float(f) for f in friction]
 
     def measure(self, dt):
         pos = self.body.get_dof_positions().numpy()[0]
@@ -121,13 +167,12 @@ class Plant:
         # which would show in /joint_states and, through the damping term, cut the current by 25 %.
         q = pos[self.ai].astype(float)
         qd = np.zeros_like(q) if self.arm_q is None or dt <= 0 else (q - self.arm_q) / dt
-        self.arm_q = q
+        self.arm_q, self.arm_qd = q, qd
         jv = [float(v) for v in qd]
         target = q if self.step_target is None else self.step_target
         effort = np.clip(self.kp * (target - q) - self.kd * qd, -self.max_effort, self.max_effort)
         effort = effort * (np.array(self.torque[2:]) > 0)  # torque off: no current
         current = effort / KT
-        current[:4] *= CURRENT_READ
         # Gripper: same N/A as the asset's force cap (build_robot.py GRIPPER_MAX_FORCE), so the cap reads as Goal Current
         current[4] = effort[4] * math.copysign(1.0, GRIPPER_M_PER_RAD) / GRIPPER_N_PER_A
         return dict(current=list(current), wheel_pos=list(self.wheel_turns), wheel_vel=[float(vel[i]) for i in self.wi],
