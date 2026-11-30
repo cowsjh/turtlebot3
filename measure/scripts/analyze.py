@@ -14,7 +14,7 @@ import numpy as np
 warnings.filterwarnings('ignore', 'Use read_next_ext', DeprecationWarning)
 KT = 1.78  # Nm/A, XM430-W350 stall 4.1 Nm / 2.3 A at 12 V (approximate at low current)
 TICK = 2 * np.pi / 4096  # rad
-WHEEL_RADIUS, WHEEL_SEPARATION = 0.033, 0.287  # the firmware's values (cmd_vel -> wheel speed)
+WHEEL_RADIUS, WHEEL_SEPARATION = 0.0325, 0.287  # controllers.yaml radius (cmd_vel -> wheel speed, odom), firmware separation
 def read_bag(path):
     import rosbag2_py
     from rclpy.serialization import deserialize_message

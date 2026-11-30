@@ -23,7 +23,7 @@ diff_drive_controller:
     left_wheel_names: [wheel_left_joint]
     right_wheel_names: [wheel_right_joint]
     wheel_separation: 0.288
-    wheel_radius: 0.033
+    wheel_radius: 0.0325  # measured 65 mm diameter (2026-11-30); the plugin and the firmware keep their 0.033 for cmd_vel, which cancels
     odom_frame_id: odom
     base_frame_id: base_footprint
     enable_odom_tf: true

@@ -64,10 +64,12 @@ ARM_FRICTION = {}
 GRIPPER_STIFFNESS = ARM_STIFFNESS / 0.015 ** 2   # N/m, ~84 kN/m: closes force-limited, like the real one
 GRIPPER_DAMPING = ARM_DAMPING / 0.015 ** 2 / 10  # N.s/m; /10 keeps the no-load closing speed (~70 mm/s)
 GRIPPER_MAX_FORCE = 80 * 0.00269 * 73.5  # N, ~15.8
-# Start pose (stow, set by eye in the Physics Inspector 2026-11-27): joint state and drive target, so the arm starts
-# and holds folded until the virtual OpenCR takes over (its servos start where the joints are). deg for joint1-4, m
-# for the gripper fingers (the right one mimics the left).
-STOW = {'joint1': 0.00013, 'joint2': -98.49847, 'joint3': 70.49233, 'joint4': 43.44737,
+# Start pose: stow (set by eye in the Physics Inspector 2026-11-27) with joint2-4 3 deg against gravity, so the
+# bringup's move to stow comes down onto it and the gear friction holds the arm up as on the real robot (stow sag
+# 0.43 deg; lifted into stow it sags 1.5 deg, reports/2026-11-30 arm gear friction.md). Joint state and drive target:
+# the arm holds there until the virtual OpenCR takes over (its servos start where the joints are). deg for joint1-4,
+# m for the gripper fingers (the right one mimics the left).
+STOW = {'joint1': 0.00013, 'joint2': -98.49847 + 3, 'joint3': 70.49233 - 3, 'joint4': 43.44737 - 3,
         'gripper_left_joint': -0.00184, 'gripper_right_joint': -0.00184}
 # Frictions: estimates, not measured on this robot yet. PhysX has no rolling resistance on a sphere collider, so the
 # ball caster drag is a small sliding friction; "min" keeps it whatever the floor is, "max" gives the tyre at least
@@ -80,21 +82,24 @@ BINDINGS = {'Geometry/base_footprint/caster_left_collision': 'caster_ball',
 
 # Sensors (payloads/sensors.usda), each under its URDF frame. Values from the datasheets; camera intrinsics are
 # the real D435's color camera_info at 640x480 (measure/, 2026-11-29).
-LIDAR = {  # LDS-03: 360 deg, 10 Hz, 4 kHz sampling (0.9 deg, 400 points), 0.05-12 m, +-20 mm
+LIDAR = {  # LDS-03: 360 deg, 10 Hz, 4 kHz sampling (0.9 deg, 400 points), 0.05-12 m, +-20 mm; the real driver's range_min is 0.10
     'omni:sensor:tickRate': ('Float', 10.0), 'omni:sensor:Core:scanType': ('Token', 'ROTARY'),
     'omni:sensor:Core:scanRateBaseHz': ('UInt', 10), 'omni:sensor:Core:patternFiringRateHz': ('UInt', 4000),
     'omni:sensor:Core:numberOfChannels': ('UInt', 1), 'omni:sensor:Core:numberOfEmitters': ('UInt', 1),
     'omni:sensor:Core:maxReturns': ('UInt', 1), 'omni:sensor:Core:accumulateOutputs': ('Bool', True),
-    'omni:sensor:Core:nearRangeM': ('Float', 0.05), 'omni:sensor:Core:farRangeM': ('Float', 12.0),
-    'omni:sensor:Core:rangeCount': ('UInt', 1), 'omni:sensor:Core:rangesMinM': ('FloatArray', [0.05]),
-    'omni:sensor:Core:rangesMaxM': ('FloatArray', [12.0]), 'omni:sensor:Core:rangeAccuracyM': ('Float', 0.02),
+    'omni:sensor:Core:nearRangeM': ('Float', 0.10), 'omni:sensor:Core:farRangeM': ('Float', 12.0),
+    'omni:sensor:Core:rangeCount': ('UInt', 1), 'omni:sensor:Core:rangesMinM': ('FloatArray', [0.10]),
+    'omni:sensor:Core:rangesMaxM': ('FloatArray', [12.0]), 'omni:sensor:Core:rangeAccuracyM': ('Float', 0.003),
     'omni:sensor:Core:azimuthErrorStd': ('Float', 0.0),
     'omni:sensor:Core:emitterState:s001:azimuthDeg': ('FloatArray', [0.0]),
     'omni:sensor:Core:emitterState:s001:elevationDeg': ('FloatArray', [0.0]),
     'omni:sensor:Core:emitterState:s001:channelId': ('UIntArray', [1]),
     'omni:sensor:Core:emitterState:s001:fireTimeNs': ('UIntArray', [0]),
 }
-LIDAR_TOPICS = ['/scan']  # range noise: rangeAccuracyM above (RTX applies it, measured sigma ~10 mm)
+LIDAR_TOPICS = ['/scan']
+# Range noise: rangeAccuracyM above. The real LDS-03 reads 0.5-1.0 mm sd scan to scan at 0.3-1.0 m and 11-18 mm at
+# 8.7 m (measure/, 2026-11-30); 0.02 (the datasheet's +-20 mm) gave sigma ~10 mm at any range. 0.003 aims at ~1.5 mm
+# for the working range; RTX keeps it constant with range, so far returns are quieter than real.
 # D435 depth noise (turtlebot.sensors): sigma(z) = k * z^2 with k = subpixel / (fx_IR * baseline), the stereo-matching
 # error of the IR pair (also for the aligned depth, a reprojection of the same measurement); 0.08 px is a typical
 # RealSense subpixel RMS, fx_IR = 385 px, baseline 50 mm. Holes and IR texture effects are not modelled.
