@@ -4,14 +4,14 @@ waffle-rmx52는 TurtleBot3 Waffle Pi 차체에 OpenMANIPULATOR-X(RMX52) 팔, LDS
 
 | 폴더 | 내용 |
 | --- | --- |
-| `model/` | URDF·SRDF와 메시. Isaac asset과 ROS가 같이 쓴다 |
-| `sim/` | Isaac 실행(`run_virtual.py`), 씬(`scene.usda` 바닥, `on_the_box.usda` 상자 위), asset 빌드(`build_robot.py`), 동작 점검(`checks/`) |
-| `exts/` | Isaac extension: `waffle.vopencr`(가상 OpenCR), `waffle.sensors`(LiDAR·D435), `waffle.shadow`(Shadow mode) |
-| `ros2_ws/src/` | ROS 2 패키지 `waffle_description`, `waffle_hardware`, `waffle_bringup` |
-| `twin/` | Shadow·Parallel mode, Foxglove·RViz 설정 ([twin/README.md](twin/README.md)) |
-| `measure/` | 실물 측정 스크립트와 측정값 기록 ([measure/README.md](measure/README.md)) |
-| `reports/` | 실물과 가상 봇 비교 보고서 |
-| `firmware/` | 실물 OpenCR 펌웨어 업로드 |
+| [`model/`](model/README.md) | URDF·SRDF와 메시. Isaac asset과 ROS가 같이 쓴다 |
+| [`sim/`](sim/README.md) | Isaac 실행(`run_virtual.py`), 씬(`scene.usda` 바닥, `on_the_box.usda` 상자 위), asset 빌드(`build_robot.py`), 동작 점검(`checks/`) |
+| [`exts/`](exts/README.md) | Isaac extension: `waffle.vopencr`(가상 OpenCR), `waffle.sensors`(LiDAR·D435), `waffle.shadow`(Shadow mode) |
+| [`ros2_ws/`](ros2_ws/README.md) | ROS 2 패키지 `waffle_description`, `waffle_hardware`, `waffle_bringup` |
+| [`twin/`](twin/README.md) | Shadow·Parallel mode, Foxglove·RViz 설정 |
+| [`measure/`](measure/README.md) | 실물 측정 스크립트와 측정값 기록 |
+| [`reports/`](reports/README.md) | 실물과 가상 봇 비교 보고서와 지금 상태 요약 |
+| [`firmware/`](firmware/README.md) | 실물 OpenCR 펌웨어 업로드 |
 
 ROBOTIS 원본 이름(펌웨어 `turtlebot3_ros2`, `turtlebot3_manipulation.ino`, 메시 `turtlebot3_waffle_pi`)은 그대로 두고, 이 저장소가 만든 것은 `waffle`로 시작한다.
 
