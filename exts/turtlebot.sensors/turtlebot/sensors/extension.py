@@ -18,6 +18,8 @@ Prim attributes:
   float    noise:depth_k_per_m  optional depth noise, sigma(z) = k * z^2
 LiDAR range noise is the prim's own omni:sensor:Core:rangeAccuracyM (applied by RTX).
 frame_id is the parent Xform name (the URDF frame) unless ros:frame_ids says otherwise.
+The setting /exts/turtlebot.sensors/namespace (e.g. /twin, sim/run_isaac.py --shadow) prefixes every topic, /clock too,
+so a shadow in the real robot's ROS domain publishes beside the real drivers.
 """
 import math
 from collections import deque
@@ -31,6 +33,10 @@ import omni.physx
 import omni.timeline
 import omni.usd
 from pxr import Usd, UsdGeom
+
+
+def ns(topic):
+    return (carb.settings.get_settings().get('/exts/turtlebot.sensors/namespace') or '').rstrip('/') + topic
 
 DEPTH = {'16UC1', '32FC1'}
 
@@ -67,8 +73,8 @@ class Camera:
         for topic, encoding, frame in zip(topics, encodings, frames or [self.frame] * len(topics)):
             kind = 'distance_to_image_plane' if encoding in DEPTH else 'rgb'
             info = topic.rsplit('/', 1)[0] + '/camera_info'
-            self.outputs.append((kind, encoding, frame, node.create_publisher(Image, topic, 10),
-                                 node.create_publisher(CameraInfo, info, 10)))
+            self.outputs.append((kind, encoding, frame, node.create_publisher(Image, ns(topic), 10),
+                                 node.create_publisher(CameraInfo, ns(info), 10)))
 
     def render(self, on):
         import omni.replicator.core as rep
@@ -147,7 +153,7 @@ class Lidar:
         self.scan_time = 1.0 / rate
         self.range = (prim.GetAttribute('omni:sensor:Core:nearRangeM').Get(),
                       prim.GetAttribute('omni:sensor:Core:farRangeM').Get())
-        self.pubs = [node.create_publisher(LaserScan, t, qos) for t in prim.GetAttribute('ros:topics').Get()]
+        self.pubs = [node.create_publisher(LaserScan, ns(t), qos) for t in prim.GetAttribute('ros:topics').Get()]
         self.last, self.last_pub = None, 0.0
 
     def render(self, on):
@@ -208,7 +214,7 @@ class SensorDriversExtension(omni.ext.IExt):
             rclpy.init(signal_handler_options=rclpy.signals.SignalHandlerOptions.NO)
         self.rclpy, self.node = rclpy, rclpy.create_node('isaac_sensor_drivers')
         self.msgs = dict(Image=Image, CameraInfo=CameraInfo, LaserScan=LaserScan, qos=qos_profile_sensor_data)
-        self.clock, self.clock_pub = Clock(), self.node.create_publisher(Clock, '/clock', 10)
+        self.clock, self.clock_pub = Clock(), self.node.create_publisher(Clock, ns('/clock'), 10)
         self.physics_sub = omni.physx.get_physx_interface().subscribe_physics_step_events(self.on_step)
         self.timeline = omni.timeline.get_timeline_interface()
         self.sub = omni.kit.app.get_app().get_update_event_stream().create_subscription_to_pop(self.on_update)
@@ -264,7 +270,7 @@ class SensorDriversExtension(omni.ext.IExt):
                 self.drivers.append(Camera(prim, self.node, m['Image'], m['CameraInfo']))
             else:
                 continue
-            print(f'[turtlebot.sensors] {prim.GetPath()} -> {list(prim.GetAttribute("ros:topics").Get())}', flush=True)
+            print(f'[turtlebot.sensors] {prim.GetPath()} -> {[ns(t) for t in prim.GetAttribute("ros:topics").Get()]}', flush=True)
 
     def detach(self):
         for d in self.drivers:

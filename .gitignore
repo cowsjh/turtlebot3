@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 exts/turtlebot.vopencr/bin/
 measure/bags/
+twin/logs/

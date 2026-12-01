@@ -8,6 +8,7 @@ The SBC side: ros2 launch turtlebot_bringup robot.launch.py mode:=virtual (port:
 exts."turtlebot.vopencr".port, default /tmp/vopencr = the launch default for mode:=virtual).
 """
 import math
+from collections import deque
 
 import carb
 import numpy as np
@@ -53,16 +54,53 @@ ARM_STICK_VEL = 0.01  # rad/s: a slipping joint slower than this sticks again
 # the lightest joint (armature 0.0055 kg m^2 at 200 Hz: stiffness < 880, damping < 2.2)
 ARM_STICK_STIFFNESS = 100.0  # Nm/rad
 ARM_STICK_DAMPING = 0.3  # Nm s/rad
+# Extra delay of the servo setpoints, s (setting exts."turtlebot.vopencr".command_delay_s, run_isaac.py --command-delay):
+# the link the board itself does not have here. With the bringup on the Pi the real wheels reach half speed 87-106 ms
+# after the cmd_vel stamp, the sim with the bringup on this PC 60-80 ms (lifted, 2026-11-30): Wi-Fi and the Pi's
+# control loop. 0 by default (the bringup on the same PC as on the real robot with the OpenCR on the PC).
+COMMAND_DELAY = '/exts/turtlebot.vopencr/command_delay_s'
 SIM_TIME = '/turtlebot/sim_time'  # carb setting: physics time after the step in progress, read by turtlebot.sensors
+
+
+class Joints:
+    """The robot's joints through omni.physics.tensors (numpy frontend): whole-robot arrays, one backend call per
+    quantity and step. The isaacsim.core.experimental Articulation wrapper costs 15-80 us per call in Python (index
+    resolution, broadcasting, warp conversion) against 0.5-5 us here; at ~10 calls per 200 Hz step it was ~0.9 ms a
+    step, a fifth of a headless run (uncapped 1.09 x real time, 2026-12-01). Built at the first physics step of a run
+    (the views need a running simulation) and rebuilt after Stop -> Play."""
+
+    def __init__(self, path):
+        import omni.physics.tensors as tensors
+        self.sim = tensors.create_simulation_view('numpy', omni.usd.get_context().get_stage_id())
+        self.view = self.sim.create_articulation_view(path)
+        self.names = list(self.view.shared_metatype.dof_names)
+        self.one = np.array([0], np.uint32)
+        # Full-robot command arrays: each step overwrites its entries and sends the whole array (the API is dense)
+        self.position_targets = np.array(self.view.get_dof_position_targets(), np.float32)
+        self.velocity_targets = np.array(self.view.get_dof_velocity_targets(), np.float32)
+        self.forces = np.zeros((1, len(self.names)), np.float32)
+        self.stiffness = np.array(self.view.get_dof_stiffnesses(), np.float32)
+        self.damping = np.array(self.view.get_dof_dampings(), np.float32)
+
+    def index(self, names):
+        return np.array([self.names.index(n) for n in names])
+
+    def send(self, gains=False):
+        self.view.set_dof_position_targets(self.position_targets, self.one)
+        self.view.set_dof_velocity_targets(self.velocity_targets, self.one)
+        self.view.set_dof_actuation_forces(self.forces, self.one)
+        if gains:
+            self.view.set_dof_stiffnesses(self.stiffness, self.one)
+            self.view.set_dof_dampings(self.damping, self.one)
 
 
 class Plant:
     """Isaac access for the servos and the IMU chip (the only part of the board that is not firmware).
     The IMU chip reads the robot asset's IsaacImuSensor prim (imu_link/imu, payloads/sensors.usda)."""
 
-    def __init__(self, body, imu_path):
+    def __init__(self, path, imu_path):
         from isaacsim.sensors.experimental.physics import IMUSensor
-        self.body, self.imu = body, IMUSensor(imu_path)
+        self.j, self.imu = Joints(path), IMUSensor(imu_path)
         # ICM-20648 noise from the prim's noise:* attributes (payloads/sensors.usda): white noise every sample, a bias per
         # board power-on (set by the extension through draw_bias, so it survives Stop/Play like the real chip's)
         prim = omni.usd.get_context().get_stage().GetPrimAtPath(imu_path)
@@ -71,25 +109,21 @@ class Plant:
         self.gyro_bias_std, self.acc_bias_std = math.radians(get('noise:gyro_bias_dps')), get('noise:accel_bias_g') * G
         self.rng = np.random.default_rng()
         self.bias = (np.zeros(3), np.zeros(3))
-        names = list(body.dof_names)
-        self.wi = [names.index(n) for n in WHEELS]
-        self.ai = [names.index(n) for n in ARM]
-        self.wheel_dofs, self.arm_dofs = body.get_dof_indices(WHEELS), body.get_dof_indices(ARM)
-        self.joint_dofs = body.get_dof_indices(ARM[:4])
+        j = self.j
+        self.wi, self.ai = j.index(WHEELS), j.index(ARM)
         self.wheel_raw, self.wheel_turns = None, None  # multi-turn wheel encoder (Isaac wraps the angle)
         # Servo Present Current = the implicit PD drive's effort / KT, recomputed from the gains (the tensor API only
         # reports applied efforts, not drive forces). ponytail: wheels report 0 A (the HAL takes arm currents only).
-        kp, kd = body.get_dof_gains(dof_indices=self.arm_dofs)
-        self.kp, self.kd = kp.numpy()[0], kd.numpy()[0]
-        self.max_effort = body.get_dof_max_efforts(dof_indices=self.arm_dofs).numpy()[0]
+        self.kp, self.kd = j.stiffness[0, self.ai].copy(), j.damping[0, self.ai].copy()
+        self.max_effort = np.array(j.view.get_dof_max_forces())[0, self.ai]
         self.arm_target = self.step_target = None  # step_target: the target the last physics step ran on
         self.arm_q = self.arm_qd = None  # arm joint positions at the previous step, for the velocity
         self.anchor = self.slipping = None  # gear friction state (arm_friction)
         # Gravity compensation forces: a floating base puts the 6 root-wrench columns first
-        width = body.get_dof_gravity_compensation_forces().numpy().shape[1]
-        self.gravity_cols = [i + width - len(names) for i in self.ai[:4]]
+        width = np.array(j.view.get_gravity_compensation_forces()).shape[1]
+        self.gravity_cols = self.ai[:4] + width - len(j.names)
         self.torque = [1] * 7  # Torque Enable of the 7 servos as the drives have it (the asset starts holding)
-        self.wheel_kd = body.get_dof_gains(dof_indices=self.wheel_dofs)[1].numpy()[0]
+        self.wheel_kd = j.damping[0, self.wi].copy()
         self.wheel_ref = None  # integral of the wheel velocity commands [rad, multi-turn]: the servo's I-term target
 
     def draw_bias(self):
@@ -104,8 +138,11 @@ class Plant:
             on = np.array(self.torque, dtype=float) > 0
             # The damping stays: it stands in for the 353:1 gear train, which a powered-off arm has to back-drive
             # (without it joint1 swung to its limit). The wheels coast.
-            self.body.set_dof_gains(0.0, self.wheel_kd * on[:2], dof_indices=self.wheel_dofs, update_default_gains=False)
-            self.body.set_dof_gains(self.kp * on[2:], self.kd, dof_indices=self.arm_dofs, update_default_gains=False)
+            self.j.stiffness[0, self.wi], self.j.damping[0, self.wi] = 0.0, self.wheel_kd * on[:2]
+            self.j.stiffness[0, self.ai], self.j.damping[0, self.ai] = self.kp * on[2:], self.kd
+            gains = True
+        else:
+            gains = False
         self.step_target = self.arm_target  # this callback runs before the step: measure() sees the previous one
         self.arm_target = np.array(list(servo_pos[:4]) + [servo_pos[4] * GRIPPER_M_PER_RAD + GRIPPER_ZERO_M])
         # Wheel servo velocity PI: the drive's velocity target (P) plus the I term on the multi-turn count. Torque
@@ -115,13 +152,13 @@ class Plant:
         if self.wheel_ref is not None:
             self.wheel_ref = [r + v * dt for r, v in zip(self.wheel_ref, wheel_vel)]
             on = [bool(t) for t in self.torque[:2]]
-            effort = [float(np.clip(WHEEL_I_STIFFNESS * (r - t), -WHEEL_MAX_EFFORT, WHEEL_MAX_EFFORT)) * o
-                      for r, t, o in zip(self.wheel_ref, self.wheel_turns, on)]
-            self.body.set_dof_efforts(effort, dof_indices=self.wheel_dofs)
-        self.body.set_dof_velocity_targets(list(wheel_vel), dof_indices=self.wheel_dofs)
-        self.body.set_dof_position_targets(list(self.arm_target), dof_indices=self.arm_dofs)
+            self.j.forces[0, self.wi] = [float(np.clip(WHEEL_I_STIFFNESS * (r - t), -WHEEL_MAX_EFFORT, WHEEL_MAX_EFFORT)) * o
+                                         for r, t, o in zip(self.wheel_ref, self.wheel_turns, on)]
+        self.j.velocity_targets[0, self.wi] = wheel_vel
+        self.j.position_targets[0, self.ai] = self.arm_target
         if self.arm_q is not None:
-            self.body.set_dof_efforts(self.arm_friction(), dof_indices=self.joint_dofs)
+            self.j.forces[0, self.ai[:4]] = self.arm_friction()
+        self.j.send(gains)
 
     def arm_friction(self):
         """Gear friction on joint1-4, an elasto-plastic (stick anchor) model: the gears hold the joint at an anchor
@@ -131,7 +168,7 @@ class Plant:
         gravity is the back-drive one, on the other side the lift one. Also with the torque off: the gears are still
         there."""
         q, qd = self.arm_q[:4], self.arm_qd[:4]
-        gravity = self.body.get_dof_gravity_compensation_forces(dof_indices=self.gravity_cols).numpy()[0]
+        gravity = np.array(self.j.view.get_gravity_compensation_forces())[0, self.gravity_cols]
         if self.anchor is None:
             self.anchor, self.slipping = q.copy(), np.zeros(4, bool)
         self.slipping &= np.abs(qd) >= ARM_STICK_VEL
@@ -149,11 +186,11 @@ class Plant:
         friction = np.clip(spring, -cap, cap)
         self.anchor = np.where(np.abs(spring) > cap, q + (friction + ARM_STICK_DAMPING * qd) / ARM_STICK_STIFFNESS,
                                self.anchor)
-        return [float(f) for f in friction]
+        return friction
 
     def measure(self, dt):
-        pos = self.body.get_dof_positions().numpy()[0]
-        vel = self.body.get_dof_velocities().numpy()[0]
+        pos = np.array(self.j.view.get_dof_positions())[0]
+        vel = np.array(self.j.view.get_dof_velocities())[0]
         imu = self.imu.get_data()  # specific force (+g up at rest) and angular velocity in imu_link
         gyro = imu['angular_velocity'].astype(float) + self.bias[0] + self.rng.normal(0, self.gyro_std, 3)
         acc = imu['linear_acceleration'].astype(float) + self.bias[1] + self.rng.normal(0, self.acc_std, 3)
@@ -183,7 +220,7 @@ class Plant:
 
 
 def find_robot():
-    """(articulation, IMU prim path) of the first articulation with the turtlebot joints, or None."""
+    """(articulation root path, IMU prim path) of the first articulation with the turtlebot joints, or None."""
     from isaacsim.core.experimental.prims import Articulation
     stage = omni.usd.get_context().get_stage()
     if stage is None:
@@ -196,7 +233,7 @@ def find_robot():
                 if imu is None:
                     carb.log_error(f'[turtlebot.vopencr] no IsaacImuSensor under {prim.GetPath()}: rebuild the asset')
                     return None
-                return body, str(imu.GetPath())
+                return str(prim.GetPath()), str(imu.GetPath())
     return None
 
 
@@ -210,6 +247,8 @@ class VirtualOpenCRExtension(omni.ext.IExt):
         # Physics time since the extension started, never reset (Stop -> Play keeps counting): the board's clock, so
         # the firmware runs on sim time like the SBC with use_sim_time (turtlebot.sensors publishes it as /clock).
         self.sim_time = 0.0
+        self.delay = float(carb.settings.get_settings().get(COMMAND_DELAY) or 0.0)
+        self.pending = deque()  # (physics time, setpoints) not yet due
         carb.settings.get_settings().set_float(SIM_TIME, 0.0)
         self.timeline = omni.timeline.get_timeline_interface()
         self.sub = omni.physx.get_physx_interface().subscribe_physics_step_events(self.on_step)
@@ -230,13 +269,22 @@ class VirtualOpenCRExtension(omni.ext.IExt):
                 if key != self.searched:
                     self.attach(key)
                 return
-            wheels, servos, torque = self.board.targets()
+            wheels, servos, torque = self.delayed(t, self.board.targets())
             self.plant.apply(wheels, servos, torque, dt)
             self.board.set_state(**self.plant.measure(dt))
             self.board.set_time(t)
         except Exception as e:  # never break the physics loop
             carb.log_error(f'[turtlebot.vopencr] {e}')
             self.plant = None
+
+    def delayed(self, t, targets):
+        """The setpoints self.delay ago (the newest until then: the board starts holding where it powered on)."""
+        if self.delay <= 0:
+            return targets
+        self.pending.append((t, targets))
+        while len(self.pending) > 1 and self.pending[1][0] <= t - self.delay:
+            self.pending.popleft()
+        return self.pending[0][1]
 
     def attach(self, key):
         try:

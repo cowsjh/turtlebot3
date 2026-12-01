@@ -32,6 +32,7 @@ DEG = math.pi / 180  # USD angular drive gains are per degree
 # (WHEEL_I_STIFFNESS): an effort on the multi-turn wheel count, which a drive position target cannot follow across
 # the wrapped angle.
 WHEEL_DAMPING = 0.041     # Nm.s/rad
+ARTICULATION_ITERATIONS = 8  # PhysX solver position iterations of the robot (velocity iterations stay 1)
 WHEEL_MAX_FORCE = 3.0     # Nm, XM430-W210 stall torque ~3 Nm at 12 V (e-Manual)
 WHEEL_MAX_VEL = 462.0     # deg/s = 77 rpm no-load at 12 V (e-Manual)
 WHEEL_ARMATURE = 0.0020   # kg.m^2, ARM_ARMATURE scaled down by the gear ratio^2 (same motor, below)
@@ -254,8 +255,13 @@ try:
     st.GetRootLayer().Save()
 
     st = Usd.Stage.Open(str(OUT / 'payloads' / 'Physics' / 'physx.usda'))
+    art = PhysxSchema.PhysxArticulationAPI.Apply(st.OverridePrim(f'{ROOT}/Geometry/base_footprint'))
     # Arm against body, LiDAR, camera: explicit, so it does not hang on the schema default
-    PhysxSchema.PhysxArticulationAPI.Apply(st.OverridePrim(f'{ROOT}/Geometry/base_footprint')).CreateEnabledSelfCollisionsAttr(True)
+    art.CreateEnabledSelfCollisionsAttr(True)
+    # Solver position iterations: the importer's 32 made the awake robot cost ~2.5 ms per 200 Hz step (headless run
+    # 1.4 x real time at most); 8 converges the drives and contacts of one robot the same (sim/checks, measure runs,
+    # 2026-12-01) for ~1.2 ms. ARTICULATION_ITERATIONS above.
+    art.CreateSolverPositionIterationCountAttr(ARTICULATION_ITERATIONS)
     for j in ('wheel_left_joint', 'wheel_right_joint'):
         px = PhysxSchema.PhysxJointAPI.Apply(st.OverridePrim(f'{ROOT}/Physics/{j}'))
         px.CreateMaxJointVelocityAttr(WHEEL_MAX_VEL)
