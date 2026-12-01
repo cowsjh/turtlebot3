@@ -7,7 +7,7 @@
 
 - 질문: Isaac 가상 봇이 실물 팔의 응답(지연, overshoot, 정착, 처짐)과 서보 전류를 얼마나 재현하는가. 원인을 하나씩 고치면 어떻게 바뀌는가.
 - 환경: Ubuntu 24.04, ROS 2 Lyrical, Isaac Sim 6.2.0 (headless), RTX 5060 Laptop GPU 8 GB. 실물은 TurtleBot3 Waffle Pi + OpenMANIPULATOR-X, OpenCR 펌웨어 100 Hz 패치.
-- 측정: `measure/scripts/run.py arm`(still → step → raw → sweep)을 실물과 sim에 같게 돌렸다. sim은 `ros2 launch turtlebot_bringup robot.launch.py mode:=virtual`과 `sim/run_isaac.py --headless`로 돌렸다. raw step은 서보 profile을 끄고 0.1 rad를 관절마다 두 번(나가고 돌아오기) 움직인 것이다. 관절 4개 × 2번이라 run마다 8개다.
+- 측정: `measure/scripts/run.py arm`(still → step → raw → sweep)을 실물과 sim에 같게 돌렸다. sim은 `ros2 launch waffle_bringup robot.launch.py mode:=virtual`과 `sim/run_isaac.py --headless`로 돌렸다. raw step은 서보 profile을 끄고 0.1 rad를 관절마다 두 번(나가고 돌아오기) 움직인 것이다. 관절 4개 × 2번이라 run마다 8개다.
 - 실물 기준 run은 `2026-11-29_154634_arm`(OpenCR을 PC에 직결)이다. 비교용으로 `165340_arm`(bringup을 Pi에서 실행)도 넣었다.
 - sim은 S1 → S5 순서로 하나씩 고친 run이다.
 
@@ -100,7 +100,7 @@ fairness:
    - S3 → S4에서 real-time factor 0.5 → 0.98, bus 주기 20 → 10 ms, raw peak joint2 0.426 → 0.201 s(실물 0.224), 로봇 쪽 raw 지연 43 → 15 ms(실물 14)로 바뀌었다.
    - 카메라를 켜고도 실시간을 유지하려면 렌더링과 물리 step을 떼어 놓아야 한다. publish할 때만 카메라를 렌더링하게 해 봤지만 GPU 메모리가 부족해(OUT_OF_DEVICE_MEMORY) 되돌렸다.
    - **(적용, 검증) 이후 로봇 쪽 전체를 sim 시간으로 돌리게 바꿔서 실시간 여부와 상관이 없어졌다.**
-     - Isaac 물리를 200 Hz로 올리고 앱 갱신마다 10 ms씩 진행한다. `turtlebot.sensors`가 물리 step마다 `/clock`을 publish한다.
+     - Isaac 물리를 200 Hz로 올리고 앱 갱신마다 10 ms씩 진행한다. `waffle.sensors`가 물리 step마다 `/clock`을 publish한다.
      - 가상 OpenCR 펌웨어 시계(millis, 서보 profile)가 물리 시간을 따른다.
      - `mode:=virtual` bringup과 MoveIt은 `use_sim_time`으로 돈다. controller_manager도 sim 시간 기준 100 Hz다(ros2_control 문서, Context7). `run.py`에는 `--sim-time`을 추가했다.
      - 실행 속도가 실시간의 0.35–0.46배인 GUI(S7)와 0.57–0.89배인 headless(S6)에서, 카메라를 켠 채로도 결과가 같다. raw peak joint2는 0.197 / 0.200 s, 로봇 쪽 지연은 19 / 17 ms, bus 주기는 10 ms다.
@@ -137,7 +137,7 @@ python3 reports/2026-11-29_sim_arm_calibration.py reports/2026-11-29_friction_pr
 ```
 
 ```bash
-ros2 launch turtlebot_bringup robot.launch.py mode:=virtual
+ros2 launch waffle_bringup robot.launch.py mode:=virtual
 ```
 
 ```bash

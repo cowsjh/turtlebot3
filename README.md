@@ -1,15 +1,15 @@
-# turtlebot — 가상 봇
+# waffle-rmx52 — 가상 봇
 
 ```mermaid
 flowchart LR
     subgraph ISAAC["Isaac Sim"]
         PHYS["관절 · IsaacImuSensor"]
-        SENS["turtlebot.sensors<br/>LiDAR · D435"]
+        SENS["waffle.sensors<br/>LiDAR · D435"]
         OPENCR["가상 OpenCR<br/>(펌웨어 원본)"]
         PHYS <-->|"서보 setpoint / 관절 상태 · IMU"| OPENCR
     end
     subgraph SBC["SBC (실물과 같음)"]
-        HW["ros2_control<br/>turtlebot_hardware"]
+        HW["ros2_control<br/>waffle_hardware"]
     end
     subgraph ROS["ROS 2 topic"]
         T1["/cmd_vel · /odom · /imu<br/>/joint_states · arm/gripper controller"]
@@ -29,16 +29,16 @@ git lfs pull
 ```
 
 ```bash
-exts/turtlebot.vopencr/native/build.sh
+exts/waffle.vopencr/native/build.sh
 ```
 
 ROS 2 패키지 (`ros2_ws/src/`). 그 밖의 의존성은 모두 `/opt/ros/lyrical` apt 패키지다.
 
 | 패키지 | 내용 |
 | --- | --- |
-| `turtlebot_description` | `model/turtlebot.urdf`·`model/meshes`(Isaac asset과 공유) + ros2_control xacro |
-| `turtlebot_hardware` | OpenCR(ID 200) control table을 읽고 쓰는 ros2_control plugin (실물·가상 공통) |
-| `turtlebot_bringup` | `robot.launch.py`(controller·LiDAR·D435), `move_group.launch.py`(MoveIt), `config/` |
+| `waffle_description` | `model/waffle.urdf`·`model/meshes`(Isaac asset과 공유) + ros2_control xacro |
+| `waffle_hardware` | OpenCR(ID 200) control table을 읽고 쓰는 ros2_control plugin (실물·가상 공통) |
+| `waffle_bringup` | `robot.launch.py`(controller·LiDAR·D435), `move_group.launch.py`(MoveIt), `config/` |
 
 의존성과 빌드:
 
@@ -70,7 +70,7 @@ GUI로 실행 (기본 씬 `on_the_box`):
 ~/IsaacSim_venv/bin/python sim/run_virtual.py scene --headless
 ```
 
-로그에 `[turtlebot.vopencr] board powered on`이 뜨고 약 8초 뒤 펌웨어 부팅이 끝난다.
+로그에 `[waffle.vopencr] board powered on`이 뜨고 약 8초 뒤 펌웨어 부팅이 끝난다.
 
 `run_virtual.py` 인자:
 
@@ -87,7 +87,7 @@ GUI로 실행 (기본 씬 `on_the_box`):
 | 무엇 | 쓰는 시간 |
 | --- | --- |
 | Isaac 물리 | 200 Hz, 앱 갱신 한 번에 10 ms (`sim/scene.usda`, `sim/run_virtual.py`) |
-| `/clock` | 가상 OpenCR의 보드 시계(물리 시간)를 `turtlebot.sensors`가 앱 갱신마다(10 ms) 센서 메시지 바로 앞에 publish. stamp가 `/clock`보다 앞서지 않는다. Stop → Play에도 되돌아가지 않는다 |
+| `/clock` | 가상 OpenCR의 보드 시계(물리 시간)를 `waffle.sensors`가 앱 갱신마다(10 ms) 센서 메시지 바로 앞에 publish. stamp가 `/clock`보다 앞서지 않는다. Stop → Play에도 되돌아가지 않는다 |
 | 가상 OpenCR 펌웨어 | 물리 시간 (millis, 서보 profile, 10 ms 서보 read) |
 | `mode:=virtual` bringup, MoveIt | `use_sim_time` (controller_manager 100 Hz도 sim 시간 기준) |
 | LiDAR·카메라 stamp와 주기 | 물리 시간 (카메라는 30/40 ms가 번갈아 평균 30 Hz) |
@@ -120,32 +120,32 @@ source ros2_ws/install/setup.bash
 
 | `mode:=` | OpenCR | LiDAR·D435 |
 | --- | --- | --- |
-| `virtual` | Isaac 가상 보드 `/tmp/vopencr`, `use_sim_time` | Isaac `turtlebot.sensors` |
+| `virtual` | Isaac 가상 보드 `/tmp/vopencr`, `use_sim_time` | Isaac `waffle.sensors` |
 | `hardware` (기본) | 실물 `/dev/ttyACM0` (`opencr_port:=`) | `coin_d4_driver` (`lidar_port:=`, 기본 `/dev/ttyUSB0`), `realsense2_camera` |
 | `mock` | 없음 (mock_components, IMU 없음) | 없음 |
 
 Isaac 가상 봇:
 
 ```bash
-ros2 launch turtlebot_bringup robot.launch.py mode:=virtual
+ros2 launch waffle_bringup robot.launch.py mode:=virtual
 ```
 
 controller가 올라오면 팔이 5초 동안 stow로 간다(`stow:=false`면 그대로 둔다). bringup을 꺼도 서보 torque는 유지되고 바퀴만 멈춘다. torque는 12 V 스위치로 끈다. 가상 봇도 펌웨어가 서보 torque를 끄면 관절 drive가 풀려 팔이 처진다.
 
 Isaac을 Stop → Play하면 로봇은 처음 자세로 돌아가지만 보드는 켜진 채로 남는다. 서보는 ros2_control이 마지막으로 보낸 목표로 profile 속도로 돌아가고, 바퀴 encoder 값과 `/clock`은 이어진다. bringup을 다시 띄울 필요는 없다.
 
-`/clock`이 30초 안에 안 오면 launch가 원인을 출력한다(Isaac이 Play 중인지, `turtlebot.sensors`가 rclpy를 불러왔는지).
+`/clock`이 30초 안에 안 오면 launch가 원인을 출력한다(Isaac이 Play 중인지, `waffle.sensors`가 rclpy를 불러왔는지).
 
 실물 로봇 (`stereo:=true`: D435 infra 1·2 켜고 emitter 끔):
 
 ```bash
-ros2 launch turtlebot_bringup robot.launch.py
+ros2 launch waffle_bringup robot.launch.py
 ```
 
 하드웨어 없이 ROS 스택만:
 
 ```bash
-ros2 launch turtlebot_bringup robot.launch.py mode:=mock
+ros2 launch waffle_bringup robot.launch.py mode:=mock
 ```
 
 화면에는 `bringup_status.py`의 확인 줄만 나온다: 보드·서보(`/joint_states` 주기, 관절 수), IMU, LiDAR, 카메라 color·depth, odometry, 컨트롤러 활성, 팔 stow. 다 되면 초록 `==== BRINGUP READY ====`, 실패가 있으면 노란 줄에 실패한 항목이 나온다. 다른 노드의 시작 정보(컨트롤러 로딩, joint limiter 설정, spawner, 카메라 장치 정보)는 launch 로그 파일에만 남고, 경고·오류와 보드의 IMU 보정 안내는 화면에 나온다. diff_drive_controller는 명령이 없는 동안 1초마다 내던 "Velocity command timed out" 경고를 숨기려고 오류만 보인다.
@@ -153,13 +153,13 @@ ros2 launch turtlebot_bringup robot.launch.py mode:=mock
 MoveIt (선택):
 
 ```bash
-ros2 launch turtlebot_bringup move_group.launch.py
+ros2 launch waffle_bringup move_group.launch.py
 ```
 
 Isaac 가상 봇에는:
 
 ```bash
-ros2 launch turtlebot_bringup move_group.launch.py use_sim_time:=true
+ros2 launch waffle_bringup move_group.launch.py use_sim_time:=true
 ```
 
 ## 확인
@@ -231,13 +231,13 @@ ros2 action send_goal /gripper_controller/follow_joint_trajectory control_msgs/a
 물리 없이 가상 OpenCR만 (서보가 setpoint를 바로 따라감). Isaac이 없으니 펌웨어는 실제 시계로 돌고 `/clock`이 없다:
 
 ```bash
-(cd exts/turtlebot.vopencr && python3 -m turtlebot.vopencr.native --port /tmp/vopencr)
+(cd exts/waffle.vopencr && python3 -m waffle.vopencr.native --port /tmp/vopencr)
 ```
 
 이때 bringup은 `use_sim_time:=false`로 띄운다:
 
 ```bash
-ros2 launch turtlebot_bringup robot.launch.py mode:=virtual use_sim_time:=false
+ros2 launch waffle_bringup robot.launch.py mode:=virtual use_sim_time:=false
 ```
 
 sim 동작 점검 (headless, ROS 스택 없이 가상 OpenCR에 직접 붙는다. `source /opt/ros/lyrical/setup.bash` 뒤 `~/IsaacSim_venv/bin/python`으로 실행):
@@ -251,10 +251,10 @@ sim 동작 점검 (headless, ROS 스택 없이 가상 OpenCR에 직접 붙는다
 펌웨어 계약 테스트:
 
 ```bash
-python3 exts/turtlebot.vopencr/tests/test_contract.py
+python3 exts/waffle.vopencr/tests/test_contract.py
 ```
 
-`model/turtlebot.urdf`·`model/turtlebot.srdf`를 고친 뒤에는 두 쪽을 다시 빌드한다. Isaac asset (물리값·센서 변경 때도):
+`model/waffle.urdf`·`model/waffle.srdf`를 고친 뒤에는 두 쪽을 다시 빌드한다. Isaac asset (물리값·센서 변경 때도):
 
 ```bash
 ~/IsaacSim_venv/bin/python sim/build_robot.py
@@ -266,7 +266,7 @@ ROS 패키지:
 (cd ros2_ws && source /opt/ros/lyrical/setup.bash && colcon build)
 ```
 
-실물 OpenCR 펌웨어 업로드. vendored 펌웨어에 `exts/turtlebot.vopencr/native/turtlebot.patch`(10 ms 갱신, 서보 read 합치기, 가속도 offset 보정)를 적용해 올린다. 가상 board도 같은 패치로 빌드된다. 가속도 offset은 이 로봇 OpenCR 값(`flash.sh`의 `IMU_ACC_BIAS`)이라 보드를 바꾸면 다시 잰다(`measure/README.md`). bringup을 끄고 올리며, 올리는 동안 torque가 풀린다:
+실물 OpenCR 펌웨어 업로드. vendored 펌웨어에 `exts/waffle.vopencr/native/waffle.patch`(10 ms 갱신, 서보 read 합치기, 가속도 offset 보정)를 적용해 올린다. 가상 board도 같은 패치로 빌드된다. 가속도 offset은 이 로봇 OpenCR 값(`flash.sh`의 `IMU_ACC_BIAS`)이라 보드를 바꾸면 다시 잰다(`measure/README.md`). bringup을 끄고 올리며, 올리는 동안 torque가 풀린다:
 
 ```bash
 firmware/flash.sh /dev/ttyACM0

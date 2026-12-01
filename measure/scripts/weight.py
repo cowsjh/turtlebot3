@@ -18,7 +18,7 @@ import numpy as np
 
 R = Path(__file__).resolve().parents[2]
 JOINTS = ['joint1', 'joint2', 'joint3', 'joint4']
-ARM_STIFFNESS, KT = 18.9, 4.1 / 2.3  # sim/build_robot.py, exts/turtlebot.vopencr (datasheet)
+ARM_STIFFNESS, KT = 18.9, 4.1 / 2.3  # sim/build_robot.py, exts/waffle.vopencr (datasheet)
 CHAIN = ['link1', 'link2', 'link3', 'link4', 'link5', 'gripper_left_link', 'gripper_right_link', 'end_effector_link']
 
 
@@ -33,7 +33,7 @@ def _rot(axis, q):
 
 def frames(q):
     """Link frames (rotation, origin) in link1's frame for joint1-4 = q (all URDF origins here have rpy 0)."""
-    u = ET.parse(R / 'model/turtlebot.urdf').getroot()
+    u = ET.parse(R / 'model/waffle.urdf').getroot()
     by_child = {j.find('child').get('link'): j for j in u.findall('joint')}
     out = {'link1': (np.eye(3), np.zeros(3))}
     for link in CHAIN[1:]:

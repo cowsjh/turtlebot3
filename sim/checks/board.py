@@ -24,7 +24,7 @@ from isaacsim.core.rendering_manager import RenderingManager  # noqa: E402
 R = str(Path(__file__).resolve().parents[2])
 m = omni.kit.app.get_app().get_extension_manager()
 m.add_path(f'{R}/exts')
-for e in ('turtlebot.vopencr', 'turtlebot.sensors'):
+for e in ('waffle.vopencr', 'waffle.sensors'):
     m.set_extension_enabled_immediate(e, True)
 omni.usd.get_context().open_stage(f'{R}/sim/scene.usda')
 RenderingManager.set_dt(0.01)

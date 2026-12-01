@@ -27,7 +27,7 @@ REACH = [0.0, 0.7559, -0.0422, -0.7137]  # grasp.py GRASP: the gripper level and
 
 manager = omni.kit.app.get_app().get_extension_manager()
 manager.add_path(str(R / 'exts'))
-manager.set_extension_enabled_immediate('turtlebot.vopencr', True)
+manager.set_extension_enabled_immediate('waffle.vopencr', True)
 omni.usd.get_context().open_stage(str(R / 'sim/scene.usda'))
 RenderingManager.set_dt(0.01)
 omni.timeline.get_timeline_interface().play()

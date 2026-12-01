@@ -1,6 +1,6 @@
-"""Headless (or windowed) run: enable the turtlebot.vopencr and turtlebot.sensors extensions, open a scene from sim/,
+"""Headless (or windowed) run: enable the waffle.vopencr and waffle.sensors extensions, open a scene from sim/,
 Play at real time. The extensions do the rest (virtual OpenCR on /tmp/vopencr; /scan and /camera/* on ROS). In the
-GUI the same is: Window > Extensions > add the folder exts/, enable "TurtleBot virtual OpenCR" and "TurtleBot sensor
+GUI the same is: Window > Extensions > add the folder exts/, enable "Waffle virtual OpenCR" and "Waffle sensor
 drivers", open the scene, Play. Start Isaac from a shell that sourced ROS 2 Lyrical (rclpy for the sensors).
 
   source /opt/ros/lyrical/setup.bash
@@ -9,7 +9,7 @@ drivers", open the scene, Play. Start Isaac from a shell that sourced ROS 2 Lyri
 
   scene: a name in sim/ (on_the_box: default, the robot on a box with the wheels off the floor; scene: on the floor)
   or a .usda path.
-  --shadow: digital shadow of the real robot instead (twin/README.md): no virtual OpenCR; turtlebot.shadow makes the
+  --shadow: digital shadow of the real robot instead (twin/README.md): no virtual OpenCR; waffle.shadow makes the
   asset follow the real /joint_states and /odom, the sensors publish under /twin. Start it in the real robot's ROS
   domain: source ~/autobot_env first.
 """
@@ -23,7 +23,7 @@ parser.add_argument('scene', nargs='?', default='on_the_box', help='name in sim/
 parser.add_argument('--headless', action='store_true')
 parser.add_argument('--fast', action='store_true',
                     help='no real-time cap: the robot side runs on /clock, so a run (data collection) can go faster')
-parser.add_argument('--shadow', action='store_true', help='follow the real robot (turtlebot.shadow), sensors under /twin')
+parser.add_argument('--shadow', action='store_true', help='follow the real robot (waffle.shadow), sensors under /twin')
 parser.add_argument('--command-delay', type=float, default=0.0, metavar='S',
                     help='servo setpoints applied this late (s): the Wi-Fi and Pi link of the real robot, ~0.025')
 args = parser.parse_args()
@@ -41,10 +41,10 @@ import carb.settings  # noqa: E402
 settings = carb.settings.get_settings()
 manager = omni.kit.app.get_app().get_extension_manager()
 manager.add_path(str(HERE.parent / 'exts'))
-settings.set_float('/exts/turtlebot.vopencr/command_delay_s', args.command_delay)
+settings.set_float('/exts/waffle.vopencr/command_delay_s', args.command_delay)
 if args.shadow:  # beside the real drivers in the real robot's domain: /twin/scan, /twin/camera/..., /twin/clock
-    settings.set_string('/exts/turtlebot.sensors/namespace', '/twin')
-for ext in ('turtlebot.shadow' if args.shadow else 'turtlebot.vopencr', 'turtlebot.sensors'):
+    settings.set_string('/exts/waffle.sensors/namespace', '/twin')
+for ext in ('waffle.shadow' if args.shadow else 'waffle.vopencr', 'waffle.sensors'):
     manager.set_extension_enabled_immediate(ext, True)
 try:
     if not omni.usd.get_context().open_stage(str(scene)):
@@ -74,8 +74,8 @@ try:
     t_log = (0.0, 0.0)
     while app.is_running():
         app.update()
-        # the board clock (turtlebot.vopencr): unlike the timeline's time it does not go back on Stop -> Play
-        sim_t = settings.get('/turtlebot/sim_time')  # the shadow has no board: the timeline's time
+        # the board clock (waffle.vopencr): unlike the timeline's time it does not go back on Stop -> Play
+        sim_t = settings.get('/waffle/sim_time')  # the shadow has no board: the timeline's time
         sim_t, wall_t = float(sim_t if sim_t is not None else timeline.get_current_time()), time.monotonic() - t_wall
         ahead = sim_t - wall_t
         if ahead > 0 and not args.fast:  # at most real time by default: people watch on the wall clock

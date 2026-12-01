@@ -19,7 +19,7 @@ TWIN_RGBA = '0.10 0.35 1.00 1.0'  # the sim robot's colour (Foxglove's URDF colo
 
 
 def generate_launch_description():
-    urdf = Path(get_package_share_directory('turtlebot_description')) / 'urdf' / 'turtlebot.urdf'
+    urdf = Path(get_package_share_directory('waffle_description')) / 'urdf' / 'waffle.urdf'
     twin_urdf = re.sub(r'<color rgba="[^"]*"', f'<color rgba="{TWIN_RGBA}"', urdf.read_text())
     return LaunchDescription([
         DeclareLaunchArgument('rviz', default_value='false'),

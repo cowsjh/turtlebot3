@@ -14,7 +14,7 @@ import omni.usd  # noqa: E402
 from isaacsim.core.rendering_manager import RenderingManager  # noqa: E402
 from pxr import Sdf, UsdPhysics  # noqa: E402
 
-SCENE = '/home/sjh/turtlebot/sim/scene.usda'
+SCENE = '/home/sjh/waffle-rmx52/sim/scene.usda'
 ARM = ['joint1', 'joint2', 'joint3', 'joint4']
 STOW = np.array([0.0, -1.7191, 1.2303, 0.7583])
 DT = 1.0 / 120

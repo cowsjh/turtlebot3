@@ -1,6 +1,6 @@
 """One measurement run on the real robot: records a rosbag while it moves the arm or the wheels through fixed
 segments, so analyze.py can compute several items of measure/README.md from the same data. Bring the robot up first
-(ros2 launch turtlebot_bringup robot.launch.py).
+(ros2 launch waffle_bringup robot.launch.py).
     python3 measure/scripts/run.py arm      # arm clear of anything (about 5 min, ends in stow)
     python3 measure/scripts/run.py wheel    # wheels off the floor (about 20 s)
     python3 measure/scripts/run.py stiction # arm clear of anything (about 4 min, ends in stow)
@@ -64,7 +64,7 @@ from rclpy.parameter import Parameter
 from trajectory_msgs.msg import JointTrajectoryPoint
 
 JOINTS = ['joint1', 'joint2', 'joint3', 'joint4']
-STOW = [0.0, -1.7191, 1.2303, 0.7583]  # model/turtlebot.srdf group_state "stow"
+STOW = [0.0, -1.7191, 1.2303, 0.7583]  # model/waffle.srdf group_state "stow"
 # Per joint: the other joints' pose and the sweep range (rad). Checked by planar FK against the URDF, including the
 # moves from and to stow: the arm stays above the chassis, lidar and camera (lowest point 0.13 m above link1).
 SWEEPS = {
@@ -428,7 +428,7 @@ def main():
         end = time.monotonic() + 20.0
         while sim_time and run.now() == 0.0:  # no /clock yet
             if time.monotonic() > end:
-                sys.exit('no /clock after 20 s: is Isaac playing (turtlebot.sensors publishes it)?')
+                sys.exit('no /clock after 20 s: is Isaac playing (waffle.sensors publishes it)?')
             rclpy.spin_once(run.node, timeout_sec=0.1)
         run.hold(3.0)  # the recorder subscribes
         # a new node discovers a robot over Wi-Fi in several seconds (ros2 topic list asks the long-running daemon)

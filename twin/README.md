@@ -19,7 +19,7 @@ twin/
 ├── foxglove_layout.json Foxglove 레이아웃: 3D(실물 + twin), plot 4개
 ├── twin.rviz            RViz 설정: 실물·twin 모델, /scan · /twin/scan
 └── logs/                parallel.py CSV (git 제외)
-exts/turtlebot.shadow/   Shadow mode: Isaac 안에서 실물 /joint_states · /odom을 따라가는 Kit extension
+exts/waffle.shadow/   Shadow mode: Isaac 안에서 실물 /joint_states · /odom을 따라가는 Kit extension
 twin/parallel_on_box.sh  상자 위 parallel 시험: sim 쪽(Isaac + bringup, domain 30)을 띄우고 parallel.py 실행
 sim/run_virtual.py       [scene] (기본 on_the_box), --shadow, --command-delay (Pi 경로 지연)
 sim/on_the_box.usda      상자 위 로봇 씬: 상자가 몸체만 받치고 바퀴는 떠 있음
@@ -45,7 +45,7 @@ source ~/autobot_env
 ~/IsaacSim_venv/bin/python sim/run_virtual.py scene --headless --shadow
 ```
 
-- 가상 OpenCR 없이 `turtlebot.shadow`가 실물 관절 각도와 odom 위치를 physics 상태에 써 넣는다. 바퀴 각도는 ±π로 감아서 넣는다.
+- 가상 OpenCR 없이 `waffle.shadow`가 실물 관절 각도와 odom 위치를 physics 상태에 써 넣는다. 바퀴 각도는 ±π로 감아서 넣는다.
 - 센서는 `/twin/scan`, `/twin/camera/...`, `/twin/clock`으로 publish한다. frame_id가 실물과 같아서 RViz·Foxglove에서 그대로 겹쳐 보인다.
 - 실물 메시지가 0.5 s 넘게 끊기면 마지막 상태로 멈추고 로그를 남긴다. 다시 들어오면 이어서 따라간다.
 - base 위치는 실물 odom 기준이라, 실물 바퀴가 미끄러지면(카펫) shadow도 odom이 믿는 위치에 선다.
@@ -95,7 +95,7 @@ ROS_DOMAIN_ID=30 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ~/IsaacSim_venv/bin/pyt
 ```
 
 ```bash
-ROS_DOMAIN_ID=30 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ros2 launch turtlebot_bringup robot.launch.py mode:=virtual
+ROS_DOMAIN_ID=30 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ros2 launch waffle_bringup robot.launch.py mode:=virtual
 ```
 
 ```bash

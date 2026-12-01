@@ -42,7 +42,7 @@ echo "Isaac starting (log: twin/logs/${stamp}_isaac.log)"
 for _ in $(seq 120); do grep -q "SIM READY" "$LOG/${stamp}_isaac.log" || ! kill -0 "${pids[0]}" 2>/dev/null && break; sleep 2; done
 grep -q "SIM READY" "$LOG/${stamp}_isaac.log" || { echo "Isaac not ready, see the log"; exit 1; }
 
-(sim_env; exec setsid ros2 launch turtlebot_bringup robot.launch.py mode:=virtual) > "$LOG/${stamp}_bringup.log" 2>&1 &
+(sim_env; exec setsid ros2 launch waffle_bringup robot.launch.py mode:=virtual) > "$LOG/${stamp}_bringup.log" 2>&1 &
 pids+=($!)
 echo "sim bringup starting (log: twin/logs/${stamp}_bringup.log)"
 for _ in $(seq 90); do grep -q "BRINGUP READY" "$LOG/${stamp}_bringup.log" || ! kill -0 "${pids[1]}" 2>/dev/null && break; sleep 2; done

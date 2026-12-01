@@ -3,7 +3,7 @@ plugin drives it (heartbeat, goals + write flags, gripper Goal Current 80). The 
 open, a 3 cm, 30 g cube is placed between the fingers on a thin pedestal, the gripper closes and the arm lifts 50 mm.
 Reports the finger stop, the gripper current, the lift and how much the cube slips and shakes while held.
 
-  source /opt/ros/lyrical/setup.bash          # dynamixel_sdk (and rclpy for turtlebot.sensors)
+  source /opt/ros/lyrical/setup.bash          # dynamixel_sdk (and rclpy for waffle.sensors)
   ~/IsaacSim_venv/bin/python sim/checks/grasp.py
   CUBE_FRICTION=0.3 ~/IsaacSim_venv/bin/python sim/checks/grasp.py
 
@@ -38,7 +38,7 @@ PRE, GRASP, LIFT = [0.0, 0.4428, 0.6461, -1.0888], [0.0, 0.7559, -0.0422, -0.713
 
 manager = omni.kit.app.get_app().get_extension_manager()
 manager.add_path(str(R / 'exts'))
-for ext in ('turtlebot.vopencr', 'turtlebot.sensors'):
+for ext in ('waffle.vopencr', 'waffle.sensors'):
     manager.set_extension_enabled_immediate(ext, True)
 omni.usd.get_context().open_stage(str(R / 'sim/scene.usda'))
 stage = omni.usd.get_context().get_stage()

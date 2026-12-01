@@ -29,7 +29,7 @@ R = str(Path(__file__).resolve().parents[2])
 LIFT = os.environ.get('LIFT') == '1'
 m = omni.kit.app.get_app().get_extension_manager()
 m.add_path(f'{R}/exts')
-for e in ('turtlebot.vopencr', 'turtlebot.sensors'):
+for e in ('waffle.vopencr', 'waffle.sensors'):
     m.set_extension_enabled_immediate(e, True)
 omni.usd.get_context().open_stage(f'{R}/sim/scene.usda')
 stage = omni.usd.get_context().get_stage()

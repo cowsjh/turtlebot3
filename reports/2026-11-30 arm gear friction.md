@@ -104,7 +104,7 @@
 ## 해결 방법
 
 1. **(적용, 검증) 방향별 마찰 모델.**
-   - `exts/turtlebot.vopencr` `Plant.arm_friction()`이 joint1–4에 마찰 effort를 넣는다. 계수는 결과 1의 표다. torque off일 때도 걸린다.
+   - `exts/waffle.vopencr` `Plant.arm_friction()`이 joint1–4에 마찰 effort를 넣는다. 계수는 결과 1의 표다. torque off일 때도 걸린다.
    - 관절이 멈추면 스프링(stiffness 100 N·m/rad, damping 0.3)으로 그 자리에 붙잡고, 한도를 넘으면 미끄러진다. 처음에 쓴 속도 부호 전환 방식은 0.1 rad/s로 떨려서 바꿨다.
    - 결과: 처짐 평균이 joint2 1.70→1.19°, joint3 1.55→1.15°, joint4 0.31→0.23°. 정지마찰은 joint2·joint3 sweep 자세와 joint3 stow에서 실물보다 6–9 % 작고, joint2 stow는 18 % 작다. 움직이는 중 마찰은 3 % 안쪽이다. joint4는 정지마찰이 실물의 약 1.7배다(문제 4).
    - 이 모델은 Duclusaud et al. 2024(arXiv 2410.08650)의 방향별 모델(M5)과 같은 발상이다. 다만 back-drive와 들어 올리는 방향을 마찰의 방향으로 바로 나눠서, 계수가 더 단순하다.
@@ -143,7 +143,7 @@ python3 reports/2026-11-30_arm_gear_friction.py
 ```
 
 ```bash
-ros2 launch turtlebot_bringup robot.launch.py mode:=virtual
+ros2 launch waffle_bringup robot.launch.py mode:=virtual
 ```
 
 ```bash

@@ -1,10 +1,10 @@
-"""Rebuild the robot asset sim/turtlebot/ from model/turtlebot.urdf (Isaac Sim URDF importer + asset transformer
+"""Rebuild the robot asset sim/waffle/ from model/waffle.urdf (Isaac Sim URDF importer + asset transformer
 layout), then write the robot's physics values into their layers. Run it after changing the URDF or a value below.
 
   ~/IsaacSim_venv/bin/python sim/build_robot.py
 
-Layout (scenes reference turtlebot/turtlebot.usda; Physics variant physx by default):
-  turtlebot.usda                    entry: base + variantSet Physics (none / physics / physx / mujoco)
+Layout (scenes reference waffle/waffle.usda; Physics variant physx by default):
+  waffle.usda                    entry: base + variantSet Physics (none / physics / physx / mujoco)
   payloads/base.usda, robot.usda    hierarchy, robot schema
   payloads/sensors.usda             sensor frames + IMU, LiDAR (LDS-03), D435 camera (color + aligned depth)
   payloads/poses.usda               named poses (Isaac Robot Poser), hand-authored: kept across rebuilds
@@ -20,9 +20,9 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-URDF = HERE.parent / 'model' / 'turtlebot.urdf'
-OUT = HERE / 'turtlebot'
-ROOT = '/turtlebot3_manipulation'
+URDF = HERE.parent / 'model' / 'waffle.urdf'
+OUT = HERE / 'waffle'
+ROOT = '/waffle_rmx52'
 DEG = math.pi / 180  # USD angular drive gains are per degree
 
 # Robot physics values
@@ -56,7 +56,7 @@ ARM_ARMATURE = 0.0055      # kg.m^2
 # opposes the drive, not the motion: on a joint the drive holds against gravity it adds to the sag (joint3 at stow
 # 1.44 deg without friction, 1.97 with 0.17 Nm, 1.9-2.5 deg chattering with static 0.36 > dynamic 0.17; headless
 # probe 2026-11-29). So none here: the virtual OpenCR puts the real gears' directional friction on the arm as an
-# explicit effort (exts/turtlebot.vopencr ARM_FRICTION_*, reports/2026-11-30 arm gear friction.md).
+# explicit effort (exts/waffle.vopencr ARM_FRICTION_*, reports/2026-11-30 arm gear friction.md).
 ARM_FRICTION = {}
 # Gripper (XM430-W350 on the rack, 0.015 m per rad; the plugin writes Goal Current 80 = 0.215 A, current-based position
 # mode set in the servo's EEPROM). Force cap = 0.215 A * 73.5 N/A per finger, from a grip test on another XM430-W350
@@ -101,7 +101,7 @@ LIDAR_TOPICS = ['/scan']
 # Range noise: rangeAccuracyM above. The real LDS-03 reads 0.5-1.0 mm sd scan to scan at 0.3-1.0 m and 11-18 mm at
 # 8.7 m (measure/, 2026-11-30); 0.02 (the datasheet's +-20 mm) gave sigma ~10 mm at any range. 0.003 aims at ~1.5 mm
 # for the working range; RTX keeps it constant with range, so far returns are quieter than real.
-# D435 depth noise (turtlebot.sensors): sigma(z) = k * z^2 with k = subpixel / (fx_IR * baseline), the stereo-matching
+# D435 depth noise (waffle.sensors): sigma(z) = k * z^2 with k = subpixel / (fx_IR * baseline), the stereo-matching
 # error of the IR pair (also for the aligned depth, a reprojection of the same measurement); 0.08 px is a typical
 # RealSense subpixel RMS, fx_IR = 385 px, baseline 50 mm. Holes and IR texture effects are not modelled.
 DEPTH_NOISE = {'noise:depth_k_per_m': ('Float', 0.08 / (385.0 * 0.05))}
@@ -115,7 +115,7 @@ CAMERAS = {'camera_color_optical_frame': ((606.29, 605.92, 323.38, 240.73), [('/
 CAMERA_PRIM = 'd435'  # the camera prim's name under its frame (what the viewport's camera list shows)
 CAMERA_SIZE, CAMERA_RATE, CAMERA_CLIP = (640, 480), 30.0, (0.1, 10.0)
 # Image stamp -> delivery on the real D435 (realsense2_camera, USB 3, laptop): 35 ms longer than /joint_states
-# (measure/, 2026-11-29; 58 ms with the bringup on the Pi). turtlebot.sensors holds each frame this long, stamp kept.
+# (measure/, 2026-11-29; 58 ms with the bringup on the Pi). waffle.sensors holds each frame this long, stamp kept.
 CAMERA_LATENCY = 0.035  # s
 # ICM-20648 as the firmware configures it (gyro DLPF 51 Hz, accel 50 Hz): white noise = datasheet noise density x
 # sqrt(bandwidth) (0.015 dps/sqrt(Hz), 230 ug/sqrt(Hz)); gyro bias = datasheet initial tolerance (+-5 dps) taken as
@@ -155,7 +155,7 @@ def frame_pose(frame, body='base_footprint'):
 
 def write_sensors(path):
     st = Usd.Stage.CreateNew(str(path))
-    st.GetRootLayer().documentation = 'turtlebot sensors, built by sim/build_robot.py (frames named as in the URDF / TF)'
+    st.GetRootLayer().documentation = 'waffle-rmx52 sensors, built by sim/build_robot.py (frames named as in the URDF / TF)'
     body = f'{ROOT}/Geometry/base_footprint'
     UsdGeom.SetStageUpAxis(st, UsdGeom.Tokens.z)
     UsdGeom.SetStageMetersPerUnit(st, 1.0)
@@ -166,7 +166,7 @@ def write_sensors(path):
         xf.AddTransformOp().Set(frame_pose(name))
         return xf.GetPath()
 
-    imu = st.DefinePrim(frame('imu_link').AppendChild('imu'), 'IsaacImuSensor')  # turtlebot.vopencr (OpenCR IMU chip)
+    imu = st.DefinePrim(frame('imu_link').AppendChild('imu'), 'IsaacImuSensor')  # waffle.vopencr (OpenCR IMU chip)
     for name, (kind, value) in IMU_NOISE.items():
         imu.CreateAttribute(name, getattr(Sdf.ValueTypeNames, kind)).Set(value)
     lidar = st.DefinePrim(frame('base_scan').AppendChild('lidar'), 'OmniLidar')
@@ -174,7 +174,7 @@ def write_sensors(path):
         lidar.AddAppliedSchema(api)
     for name, (kind, value) in LIDAR.items():
         lidar.CreateAttribute(name, getattr(Sdf.ValueTypeNames, kind)).Set(value)
-    lidar.CreateAttribute('ros:topics', Sdf.ValueTypeNames.StringArray).Set(LIDAR_TOPICS)  # turtlebot.sensors
+    lidar.CreateAttribute('ros:topics', Sdf.ValueTypeNames.StringArray).Set(LIDAR_TOPICS)  # waffle.sensors
     w, h = CAMERA_SIZE
     # Camera frames are render viewpoints only: their TF comes from the URDF (robot_state_publisher, mode:=virtual)
     for name, ((fx, fy, cx, cy), outputs, extra) in CAMERAS.items():
@@ -189,7 +189,7 @@ def write_sensors(path):
         cam.CreateHorizontalApertureOffsetAttr((cx - w / 2) * aperture / w)
         cam.CreateVerticalApertureOffsetAttr((cy - h / 2) * focal / fy)
         cam.CreateClippingRangeAttr(Gf.Vec2f(*CAMERA_CLIP))
-        prim = cam.GetPrim()  # turtlebot.sensors publishes these
+        prim = cam.GetPrim()  # waffle.sensors publishes these
         prim.CreateAttribute('ros:topics', Sdf.ValueTypeNames.StringArray).Set([t for t, _, _ in outputs])
         prim.CreateAttribute('ros:encodings', Sdf.ValueTypeNames.TokenArray).Set([e for _, e, _ in outputs])
         prim.CreateAttribute('ros:frame_ids', Sdf.ValueTypeNames.StringArray).Set([f or name for _, _, f in outputs])
@@ -213,20 +213,20 @@ try:
         kept = poses.read_text() if poses.exists() else None
         shutil.rmtree(OUT, ignore_errors=True)
         shutil.copytree(entry.parent, OUT, ignore=shutil.ignore_patterns('.asset-transformer*'))
-        (OUT / entry.name).rename(OUT / 'turtlebot.usda')
+        (OUT / entry.name).rename(OUT / 'waffle.usda')
         if kept is not None:
             poses.write_text(kept)
 
-    st = Usd.Stage.Open(str(OUT / 'turtlebot.usda'))
+    st = Usd.Stage.Open(str(OUT / 'waffle.usda'))
     st.GetPrimAtPath(ROOT).GetVariantSets().GetVariantSet('Physics').SetVariantSelection('physx')
-    st.GetRootLayer().documentation = ('turtlebot robot asset, built by sim/build_robot.py. Physics variant: physx by '
+    st.GetRootLayer().documentation = ('waffle-rmx52 robot asset, built by sim/build_robot.py. Physics variant: physx by '
                                        'default. Robot physics values: payloads/Physics/physics.usda and physx.usda. '
                                        'Named poses: payloads/poses.usda (kept across rebuilds).')
     if (OUT / 'payloads' / 'poses.usda').exists():
         st.GetRootLayer().subLayerPaths.append('./payloads/poses.usda')
     st.GetRootLayer().Save()
     base = Sdf.Layer.FindOrOpen(str(OUT / 'payloads' / 'base.usda'))
-    base.documentation = 'turtlebot geometry hierarchy (asset transformer output)'  # drops the temp path it records
+    base.documentation = 'waffle-rmx52 geometry hierarchy (asset transformer output)'  # drops the temp path it records
     base.Save()
 
     st = Usd.Stage.Open(str(OUT / 'payloads' / 'Physics' / 'physics.usda'))
@@ -287,7 +287,7 @@ try:
     base = Sdf.Layer.FindOrOpen(str(OUT / 'payloads' / 'base.usda'))
     base.subLayerPaths.append('./sensors.usda')
     base.Save()
-    print(f'built {OUT}/turtlebot.usda', flush=True)
+    print(f'built {OUT}/waffle.usda', flush=True)
 except BaseException:
     import traceback
     traceback.print_exc()  # app.close() exits the process; print first so a failed build is visible
