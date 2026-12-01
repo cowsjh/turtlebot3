@@ -2,8 +2,8 @@ controller_manager:
   ros__parameters:
     update_rate: 100
     # Commands are clamped to the URDF joint limits. The limiter throws if a joint already sits outside them, so the
-    # URDF's joint2 lower bound is -2.1 rad, where the powered-off arm rests on the chassis (-2.07); MoveIt keeps
-    # -1.79 (joint_limits.yaml).
+    # URDF's joint2 lower bound is -2.1 rad, where the powered-off arm rests on the chassis (-2.07), and joint3's upper
+    # 1.55 (a sagged arm found at 1.468); MoveIt keeps -1.79 and 1.38 (joint_limits.yaml).
     enforce_command_limits: true
     joint_state_broadcaster:
       type: joint_state_broadcaster/JointStateBroadcaster

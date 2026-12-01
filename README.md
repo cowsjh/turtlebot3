@@ -148,6 +148,8 @@ ros2 launch turtlebot_bringup robot.launch.py
 ros2 launch turtlebot_bringup robot.launch.py mode:=mock
 ```
 
+화면에는 `bringup_status.py`의 확인 줄만 나온다: 보드·서보(`/joint_states` 주기, 관절 수), IMU, LiDAR, 카메라 color·depth, odometry, 컨트롤러 활성, 팔 stow. 다 되면 초록 `==== BRINGUP READY ====`, 실패가 있으면 노란 줄에 실패한 항목이 나온다. 다른 노드의 시작 정보(컨트롤러 로딩, joint limiter 설정, spawner, 카메라 장치 정보)는 launch 로그 파일에만 남고, 경고·오류와 보드의 IMU 보정 안내는 화면에 나온다. diff_drive_controller는 명령이 없는 동안 1초마다 내던 "Velocity command timed out" 경고를 숨기려고 오류만 보인다.
+
 MoveIt (선택):
 
 ```bash

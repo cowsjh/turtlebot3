@@ -45,8 +45,8 @@ grep -q "SIM READY" "$LOG/${stamp}_isaac.log" || { echo "Isaac not ready, see th
 (sim_env; exec setsid ros2 launch turtlebot_bringup robot.launch.py mode:=virtual) > "$LOG/${stamp}_bringup.log" 2>&1 &
 pids+=($!)
 echo "sim bringup starting (log: twin/logs/${stamp}_bringup.log)"
-for _ in $(seq 60); do grep -q "Configured and activated all" "$LOG/${stamp}_bringup.log" || ! kill -0 "${pids[1]}" 2>/dev/null && break; sleep 2; done
-grep -q "Configured and activated all" "$LOG/${stamp}_bringup.log" || { echo "controllers not up, see the log"; exit 1; }
+for _ in $(seq 90); do grep -q "BRINGUP READY" "$LOG/${stamp}_bringup.log" || ! kill -0 "${pids[1]}" 2>/dev/null && break; sleep 2; done
+grep -q "BRINGUP READY" "$LOG/${stamp}_bringup.log" || { grep "\[bringup\]" "$LOG/${stamp}_bringup.log"; echo "sim bringup not ready, see the log"; exit 1; }
 sleep 5  # the robot settles on the box
 
 source ~/autobot_env

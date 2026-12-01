@@ -274,11 +274,14 @@ def wait_for(ok, seconds, what):
         time.sleep(0.1)
 
 
-def best_lag(real, sim, max_lag=round(0.3 / SAMPLE_S)):
-    """Samples by which the sim trails the real robot (0..0.3 s), and the rms then."""
-    rms = [np.sqrt(np.nanmean((real[:len(real) - k] - sim[k:]) ** 2)) for k in range(min(max_lag, len(real) - 2) + 1)]
-    k = int(np.nanargmin(rms))
-    return k, rms[k]
+def best_lag(real, sim, max_lag=round(0.5 / SAMPLE_S)):
+    """Samples by which the sim trails the real robot (negative: the sim is ahead, e.g. a real command late over
+    Wi-Fi), within +-0.5 s, and the rms then."""
+    n = len(real)
+    lags = range(-min(max_lag, n - 2), min(max_lag, n - 2) + 1)
+    rms = [np.sqrt(np.nanmean((real[:n - k] - sim[k:]) ** 2 if k >= 0 else (real[-k:] - sim[:n + k]) ** 2)) for k in lags]
+    i = int(np.nanargmin(rms))
+    return lags[i], rms[i]
 
 
 def summary(rows, windows, lost, path):
@@ -289,7 +292,7 @@ def summary(rows, windows, lost, path):
         e = (sim[:, i] - real[:, i]) * scale
         k, rms_k = best_lag(real[:, i], sim[:, i])
         print(f'  {name:24s} rms {np.sqrt(np.nanmean(e ** 2)):8.3f} {unit:5s} max {np.nanmax(np.abs(e)):8.3f};'
-              f'  sim {k * SAMPLE_S * 1e3:3.0f} ms behind: rms {rms_k * scale:.3f}')
+              f'  sim {abs(k) * SAMPLE_S * 1e3:3.0f} ms {"behind" if k >= 0 else "ahead "}: rms {rms_k * scale:.3f}')
     if windows:
         w = np.array(windows)
         print(f'  base drift per {WINDOW_S:.0f} s window ({len(w)}): median {np.median(w[:, 0]):.0f} mm '
@@ -336,6 +339,7 @@ def main():
         rows, windows, lost, t0, t_print = [], [], 0.0, time.time(), 0.0
         clock, rtf = (time.monotonic(), sim_n.get_clock().now().nanoseconds * 1e-9), float('nan')
         window = None  # (wall time, real pose, sim pose) at the start of the current drift window
+        prev, alone, t_warn = None, 0.0, -1e9  # last samples; time the real arm moved while the sim one did not
         with open(path, 'w', newline='') as f:
             w = csv.writer(f)
             w.writerow(['t', 'state'] + [f'{s}_{n}' for s in ('real', 'sim') for n, _, _ in QUANTITIES])
@@ -358,6 +362,16 @@ def main():
                                   f'sim {"ok" if sa is not None else "no data"}', flush=True)
                         continue
                     (r, rpose), (s, spose) = ra, sa
+                    if args.fanout and prev is not None:  # a commander that does not send to the sim (no --twin)
+                        real_moves = np.abs(r[:4] - prev[0][:4]).max() > 0.2 * SAMPLE_S  # 0.2 rad/s
+                        sim_still = np.abs(s[:4] - prev[1][:4]).max() < 0.02 * SAMPLE_S
+                        alone = alone + SAMPLE_S if real_moves and sim_still else 0.0
+                        if alone > 1.0 and now - t_warn > 30.0:
+                            t_warn = now
+                            print('  WARNING: the real arm moves, the sim arm does not: is the commander sending to '
+                                  'the sim (run.py --twin)? Action goals from elsewhere (MoveIt): '
+                                  'parallel_on_box.sh --relay', flush=True)
+                    prev = (r, s)
                     rows.append(np.concatenate([r, s]))
                     w.writerow([f'{t - t0:.2f}', 'sync'] + [f'{x:.5f}' for x in np.concatenate([r, s])])
                     if window is None:

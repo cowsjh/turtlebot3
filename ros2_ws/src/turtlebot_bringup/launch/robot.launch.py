@@ -1,16 +1,19 @@
 """Controllers and drivers of the robot. mode:=hardware is the real robot (OpenCR on /dev/ttyACM0, LiDAR, D435);
 mode:=virtual is the same OpenCR path against the virtual board of Isaac (/tmp/vopencr; Isaac publishes the LiDAR
 and camera itself, and /clock: every node here runs with use_sim_time, like the board's firmware); mode:=mock replaces
-the board with mock_components (no hardware, no IMU)."""
+the board with mock_components (no hardware, no IMU).
+
+The screen shows scripts/bringup_status.py: one line per part (board and servos, IMU, LiDAR, camera, odometry,
+controllers, arm to stow) and a green BRINGUP READY at the end. The other nodes' start-up info (controller loading,
+the joint limiter settings, the spawner's parameters, the camera's device info) goes to the launch log only; their
+warnings and errors still show."""
 from pathlib import Path
 from xml.dom import minidom
 
 import xacro
 from ament_index_python.packages import get_package_share_directory as share
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, OpaqueFunction, \
-    RegisterEventHandler
-from launch.event_handlers import OnProcessExit
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, OpaqueFunction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -36,13 +39,12 @@ def chain_up(link, parent_of):
         yield link
 
 
-def stow_goal(seconds=5):
-    """FollowJointTrajectory goal to the SRDF group_state "stow" (the start pose of the Isaac asset)."""
+def stow_pose():
+    """Joint names and positions of the SRDF group_state "stow" (the start pose of the Isaac asset)."""
     srdf = minidom.parse(str(Path(share('turtlebot_bringup')) / 'config/turtlebot.srdf'))
     state = next(g for g in srdf.getElementsByTagName('group_state') if g.getAttribute('name') == 'stow')
-    joints = {j.getAttribute('name'): j.getAttribute('value') for j in state.getElementsByTagName('joint')}
-    return (f"{{trajectory: {{joint_names: [{', '.join(joints)}], "
-            f"points: [{{positions: [{', '.join(joints.values())}], time_from_start: {{sec: {seconds}}}}}]}}}}")
+    joints = {j.getAttribute('name'): float(j.getAttribute('value')) for j in state.getElementsByTagName('joint')}
+    return list(joints), list(joints.values())
 
 
 def start(context):
@@ -66,25 +68,30 @@ def start(context):
     nodes = [
         Node(package='robot_state_publisher', executable='robot_state_publisher',
              parameters=[{'robot_description': ParameterValue(model, value_type=str)}, sim_time]),
-        Node(package='controller_manager', executable='ros2_control_node', parameters=[controllers_yaml, sim_time]),
-        spawner := Node(package='controller_manager', executable='spawner',
-                        arguments=[*controllers, '--param-file', controllers_yaml, '--activate-as-group',
-                                   '--switch-timeout', '120', '--controller-ros-args',
-                                   '-r /diff_drive_controller/cmd_vel:=/cmd_vel -r /diff_drive_controller/odom:=/odom '
-                                   '-r /imu_broadcaster/imu:=/imu']),  # use_sim_time: the manager passes its own
+        # Warnings and errors only (the info is the controller loading, every joint limiter's settings and each
+        # controller's configuration), but the board's own info. diff_drive_controller errors only: it warns once a second while no cmd_vel
+        # comes (cmd_vel_timeout, the robot at rest).
+        Node(package='controller_manager', executable='ros2_control_node', parameters=[controllers_yaml, sim_time],
+             ros_arguments=['--log-level', 'warn', '--log-level', 'diff_drive_controller:=error',
+                            '--log-level', 'turtlebot_hardware:=info']),  # the board's few lines: IMU calibration
+        Node(package='controller_manager', executable='spawner', ros_arguments=['--log-level', 'warn'],
+             arguments=[*controllers, '--param-file', controllers_yaml, '--activate-as-group',
+                        '--switch-timeout', '120', '--controller-ros-args',
+                        '-r /diff_drive_controller/cmd_vel:=/cmd_vel -r /diff_drive_controller/odom:=/odom '
+                        '-r /imu_broadcaster/imu:=/imu']),  # use_sim_time: the manager passes its own
     ]
+    stow_joints, stow_positions = stow_pose()
+    # Checks each part as it comes up and, with stow:=true, sends the arm to stow (the stack starts by holding the
+    # present pose) once the controllers are active
+    nodes.append(Node(package='turtlebot_bringup', executable='bringup_status.py', output='screen',
+                      parameters=[{'mode': mode, 'stow': arg('stow').lower() == 'true', 'stow_joints': stow_joints,
+                                   'stow_positions': stow_positions, 'controllers': controllers}]))
     if sim_time['use_sim_time']:
         # With use_sim_time and no /clock every node here waits without an error: say so once.
         nodes.append(ExecuteProcess(output='screen', cmd=['bash', '-c', (
             'timeout 30 ros2 topic echo --once /clock rosgraph_msgs/msg/Clock > /dev/null || echo "[robot.launch] no '
             '/clock after 30 s: start Isaac (sim/run_virtual.py) and Play, with turtlebot.sensors enabled (it needs the '
             'Lyrical rclpy: source /opt/ros/lyrical/setup.bash before Isaac); the board alone needs use_sim_time:=false" >&2')]))
-    if arg('stow').lower() == 'true':
-        # once the controllers are up: the arm goes to stow over 5 s (the stack starts by holding the present pose).
-        # The limit is wall time: 120 s leaves room for a GUI Isaac running several times slower than real time.
-        nodes.append(RegisterEventHandler(OnProcessExit(target_action=spawner, on_exit=[ExecuteProcess(
-            cmd=['timeout', '120', 'ros2', 'action', 'send_goal', '/arm_controller/follow_joint_trajectory',
-                 'control_msgs/action/FollowJointTrajectory', stow_goal()], output='screen')])))
     if mode == 'hardware':
         stereo = arg('stereo').lower() == 'true'
         nodes += [
@@ -94,7 +101,7 @@ def start(context):
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(str(Path(share('realsense2_camera')) / 'launch/rs_launch.py')),
                 launch_arguments={
-                    'camera_namespace': '', 'camera_name': 'camera', 'align_depth.enable': 'true',
+                    'camera_namespace': '', 'camera_name': 'camera', 'align_depth.enable': 'true', 'log_level': 'warn',
                     'enable_sync': 'true',
                     'rgb_camera.color_profile': '640,480,30', 'depth_module.depth_profile': '640,480,30',
                     'depth_module.infra_profile': '640,480,30',
