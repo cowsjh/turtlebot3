@@ -18,7 +18,7 @@ ros2 launch turtlebot_bringup robot.launch.py
 | 4 | 명령–반응 지연, image–joint stamp 차이 | 카메라: `sim/build_robot.py` `CAMERA_LATENCY` 0.035 s (반영, sim 35 ms 확인). 팔·바퀴 지연은 설정 없음 | 100 Hz에서 팔 step 66–121 ms, 바퀴(띄움) 66–81 ms (50 Hz 때 107–154). 로봇 쪽(controller reference → 관절)만 보면 팔 raw 14 ms, step 55 ms 평균이고, sim(sim 시간, GUI)은 19 / 52 ms. Pi bringup은 step이 13 ms 더 길다. camera image가 joint보다 35 ms(Pi 58 ms) 늦게 도착. 바퀴: 서보 속도 PI를 sim에 넣음(`WHEEL_DAMPING` 0.041은 실물 띄운 바퀴 step 8개에 맞춘 P 항, 적분 항은 가상 OpenCR `WHEEL_I_STIFFNESS`, 현재 값은 14번). sim 띄운 바퀴는 board 쓰기부터 반 속도까지 50 ms, overshoot 5 %(실물은 cmd_vel stamp부터 66–81 ms 중 약 35 ms가 board 앞 경로, overshoot 없음). 바닥에서 0.1 m/s 3초 297 mm, 팔을 움직일 때 로봇 이동 1.9 mm(이전에는 바퀴가 위치를 못 잡아 굴렀다). 바닥 측정(7, 8) 때 실물 바닥 응답과 비교한다 | 2026-11-29 |
 | 5 | 서보 bus 주기 | 가상 OpenCR 주기 (반영) | 펌웨어 패치 후 10 ms (read 주기와 같음, 더 세밀하게는 못 잼). USB 왕복 1회 약 2 ms. sim도 10 ms | 2026-11-29 |
 | 6 | Stiffness, damping, armature | `ARM_STIFFNESS`, `ARM_DAMPING`, `ARM_ARMATURE`, `WHEEL_ARMATURE` (반영, Isaac 확인: `reports/2026-11-29 sim arm calibration.md`) | stiffness 약 20 N·m/rad (sim 18.9와 일치). damping 1.04, armature 0.0055 kg·m² (바퀴 0.0020): raw step 16개에 sim drive와 같은 마찰 없는 1자유도 모델을 맞춘 값, 위치 rms 0.10–0.42° (마찰 0.104/0.119를 넣고 맞춘 이전 0.90 / 0.0135는 이 모델에서 0.13–0.50°). 관절별 damping(joint1 0.97, joint2 1.15, joint3 0.99, joint4 1.02)은 rms가 0.06° 안에서만 바뀌고 joint1 overshoot(실물 8–11 %)를 못 만들어 공통값으로 둔다: 실물 joint1은 peak가 늦으면서 overshoot가 있어 스프링·damper 모델 밖이다. raw step peak 시각 joint1 0.38–0.62, joint2 0.22–0.24, joint3 0.19–0.22, joint4 0.25–0.33 s, overshoot 7.6·10–14·0.6–1.4·0–1.6 % | 2026-11-29 |
-| 7 | 바퀴 반지름, track 폭 | `model/turtlebot.urdf`, `controllers.yaml` (미반영) | 카펫에서 잼(`2026-11-30_205520_drive`, 신뢰 낮음: 바퀴가 자주 헛돈다). odom 505 mm에 실제 전진 470 / 후진 500 mm(두 번 같음), 제자리 두 바퀴 odom 722°에 실제 약 690°(IMU gyro 681°), 회전 중 중심이 90 mm 밀림. 좌우 encoder는 같고 전진 중 방향 변화 0.5°라 반지름·간격이 아니라 미끄러짐으로 본다. 딱딱한 바닥에서 다시 잰다 | 2026-11-30 |
+| 7 | 바퀴 반지름, track 폭 | 반지름 `model/turtlebot.urdf`·`controllers.yaml` 0.0325 (캘리퍼 65 mm, 반영), 간격 `controllers.yaml` `wheel_separation` 0.288 → 0.287 (반영), sim 바퀴 충돌 원통 → 구 (반영) | 책상에서 제자리 2바퀴 ×4, 왼쪽 상자 면 방향(LiDAR)과 gyro로 실제 회전(`run.py spin` + `spin.py`, `2026-12-01_175048_spin`): odom/실제 0.9966 (sd 0.0001), gyro 기준 0.998 → 실효 간격 0.2870 m. sim은 같은 시험에서 1.066(0.307 m처럼 돎): 폭 18 mm 평평한 원통 바퀴가 바깥 모서리로 닿았다(캐스터 마찰 0에도 1.059, 폭 4 mm 1.016). 구로 바꾼 뒤 1.003(`182427`, 0.288 기준 실효 0.288), 바닥 0.1 m/s 3 s 288 mm, 팔 움직일 때 2.4 mm. 카펫 측정(`2026-11-30_205520_drive`: 전진 470/505 mm, 회전 690/722°)은 헛돎이 커서 쓰지 않았다 | 2026-12-01 |
 | 8 | 바닥 마찰, caster 저항 | `MATERIALS` | | |
 | 12 | 전류 크기 | `exts/turtlebot.vopencr` 보정 없음 (`CURRENT_READ` 0.74 삭제) | sweep 위·아래 전류 반합이 URDF 중력의 joint2 0.73, joint3 0.69, joint4 0.55배. 팔 질량은 641 g(URDF 606 g)으로 맞고, 반합이 작은 것은 back-drive 쪽만 큰 마찰 때문이다(11). 방향별 마찰 sim은 보정 없이 반합 중력 joint3 0.337 / 0.323 (실물 0.342 / 0.306) | 2026-11-30 |
 | 13 | 그리퍼 손가락 위치 | plugin·가상 OpenCR `GRIPPER_ZERO_M` -0.0033 (반영, `GRIPPER_M_PER_RAD` -0.015 그대로), URDF·SRDF 범위 -0.0063–0.0229 | 패드 안쪽 간격(캘리퍼), 이전 joint 0.025 / 0.020 / 0.015 / 0.010 / 0.005 / 0 / -0.003(닫힘 끝, 전류 한계)에서 63 / 53 / 43 / 33 / 24 / 18 / 15 mm. 0.010–0.025에서는 URDF 패드 간격 2 × (joint + 9.8 mm)보다 정확히 6.6 mm 좁아(기울기 같음) 손가락 하나당 -3.3 mm를 joint에 넣었다. 0.005 아래는 덜 좁아진다(닫힘 끝 15 mm). 처음 측정의 +17 mm는 조립 오류였다(재조립 후 사라짐). `run.py gripper` | 2026-11-30 |
@@ -90,6 +90,21 @@ python3 measure/scripts/analyze.py measure/bags/<yyyy-mm-dd_HHMMSS>_<arm|wheel|s
 - 지연: `delay`는 명령 시각(run.py 컴퓨터)부터 관절이 2 tick 움직일 때까지, `robot`은 controller reference가 2 tick 움직인 시각부터라 로봇 시계만 쓴다. bringup을 Pi에서 돌리면 `robot`을 본다. 바퀴 지연은 `cmd_vel` header stamp부터다.
 - `peak`는 overshoot가 없으면 빠지고, 구간 끝 0.25 s 안까지 band 밖이면 `not settled`다. 정지 gyro가 대부분 0인 것은 펌웨어 deadband라 noise가 아니다.
 - 구간 시각은 run.py를 돌린 컴퓨터의 시계다(`--sim-time`이면 `/clock`). bringup을 다른 컴퓨터(Pi)에서 돌리면 시계 차이만큼 구간이 어긋난다(Pi는 10 ms 안으로 맞았다).
+
+## 제자리 회전 (7)
+
+딱딱한 바닥에서 로봇 왼쪽(20–160°) 1 m 안에 상자를 두고, 둘레 0.3 m를 비운다. odom으로 2바퀴씩 양방향 2번 돈다(약 4분, 시작할 때 Enter):
+
+```bash
+python3 measure/scripts/run.py spin
+```
+
+```bash
+python3 measure/scripts/spin.py measure/bags/<시각>_spin
+```
+
+- 실제 회전 = 정수 바퀴 + 멈춘 전후 상자 면 방향 차이. 면 방향은 로봇이 조금 밀려도 변하지 않는다. 상자 모서리가 보이면 면을 나눠 쓰고, 회전 뒤에는 gyro가 가리키는 면을 고른다. gyro와 15° 넘게 다르면 뺀다.
+- 실효 간격 = odom `wheel_separation`(실행 때 읽어 segments.json에 남김) × odom / 실제.
 
 ## 추로 재기 (15)
 

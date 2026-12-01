@@ -9,6 +9,8 @@ segments, so analyze.py can compute several items of measure/README.md from the 
     add --tape-only to drive for just the tape and spin parts
     python3 measure/scripts/run.py gripper  # nothing between the fingers, a caliper at hand (asks for six gaps)
     python3 measure/scripts/run.py wheel_full  # wheels off the floor (about 2.5 min)
+    python3 measure/scripts/run.py spin     # on a hard floor, a box on the robot's left within 1 m, 0.3 m clear
+                                            # around (about 4 min): wheel separation (measure/scripts/spin.py)
     python3 measure/scripts/run.py weight   # a known weight (90-200 g) at hand, arm clear (about 2 min; asks for the
                                             # grams, then to hang and remove it; run it in a terminal)
     add --sim-time against the Isaac virtual robot (mode:=virtual runs on its /clock): segments, holds and the bag
@@ -32,6 +34,8 @@ Segments, in order:
             spin    two turns in place at 0.5 rad/s, then how far off the start heading (deg, + = ccw): wheel separation
     wheel_full wcmd cmd_vel profiles at 50 Hz: linear and angular steps (slow to the 0.26 m/s / 1.82 rad/s caps,
                     and back), ramps, a reversal, sines at 0.5 and 2 Hz, 30 s at 0.1 m/s: wheel tracking
+    spin    spin    still, SPIN_TURNS turns in place by odom, still; SPIN_REPEATS each way: odom against the box
+                    face's angle in /scan (and the gyro) gives the real turn, so the wheel separation
     weight  weight  link4-5 level forward (WEIGHT_POSE), reached from below (lift: against gravity) and from above
                     (back), WEIGHT_CYCLES times each, without and then with the weight at the gripper: the servo
                     stiffness and torque per ampere (measure/scripts/weight.py)
@@ -89,6 +93,7 @@ WHEEL_PROFILES = (  # (name, linear or angular, duration s, f(t) -> value)
     ('sine lin 2 Hz', 'lin', 4.0, lambda t: 0.1 * math.sin(4 * math.pi * t) if t < 3 else 0.0),
     ('long lin 0.10', 'lin', 31.5, lambda t: 0.1 if t < 30 else 0.0),
 )
+SPIN_TURNS, SPIN_SPEED, SPIN_REPEATS = 2, 0.3, 2  # turns, rad/s (slow: no wheel slip), runs per direction
 WEIGHT_POSE = [0.0, 0.0, 0.0, 0.0]  # link3 up, link4-5 level forward: gravity loads joint2-4, all toward +
 WEIGHT_SIDE = 0.1  # rad: the start offset of each approach on joint2-4 (+ = the gravity side, so moving back lifts)
 WEIGHT_CYCLES = 3
@@ -317,12 +322,32 @@ class Run:
             return None
         return float(text) if text and number else None
 
-    def drive(self, moves=True):
+    def wait_odom(self):
         end = time.monotonic() + 20.0
         while self.pose is None:
             if time.monotonic() > end:
                 sys.exit('no /odom after 20 s')
             rclpy.spin_once(self.node, timeout_sec=0.1)
+
+    def spin(self):
+        self.wait_odom()
+        # odom's wheel separation, for spin.py: ros2 param over the robot's domain
+        out = subprocess.run(['ros2', 'param', 'get', '/diff_drive_controller', 'wheel_separation'],
+                             capture_output=True, text=True, timeout=30).stdout
+        separation = float(out.split()[-1]) if 'value is' in out else None
+        print(f'odom wheel_separation {separation}', flush=True)
+        self.ask('hard floor, the box on the left within 1 m, 0.3 m clear around? Enter to start', False)
+        for direction in (1.0, -1.0):
+            for _ in range(SPIN_REPEATS):
+                target = direction * SPIN_TURNS * 2 * math.pi
+                with self.segment('spin', target=target, speed=SPIN_SPEED, separation=separation) as info:
+                    self.hold(2.0)  # still: the box before
+                    info['at_stop'], info['final'] = self.drive_to('ang', target, SPIN_SPEED)
+                    self.hold(2.0)  # still: the box after (drive_to waited SETTLE already)
+                print(f"  odom {math.degrees(info['final']):+.1f} deg", flush=True)
+
+    def drive(self, moves=True):
+        self.wait_odom()
         for linear, angular in DRIVE_SPEEDS if moves else ():
             for kind, target in DRIVE_MOVES:
                 speed = linear if kind == 'lin' else angular
@@ -382,10 +407,10 @@ def main():
     no_camera, sim_time, tape_only = '--no-camera' in args, '--sim-time' in args, '--tape-only' in args
     fanout = '--twin' in args
     args = [a for a in args if a not in ('--no-camera', '--sim-time', '--tape-only', '--twin')]
-    if args not in (['arm'], ['wheel'], ['stiction'], ['drive'], ['gripper'], ['wheel_full'], ['weight']):
+    if args not in (['arm'], ['wheel'], ['stiction'], ['drive'], ['gripper'], ['wheel_full'], ['weight'], ['spin']):
         sys.exit(__doc__)
     mode = args[0]
-    topics = [t for t in TOPICS if not (no_camera and t.startswith('/camera'))]
+    topics = [t for t in TOPICS if not (no_camera and t.startswith('/camera'))] + (['/scan'] if mode == 'spin' else [])
     out = Path(__file__).resolve().parent.parent / 'bags' / f'{datetime.now():%Y-%m-%d_%H%M%S}_{mode}'
     out.mkdir(parents=True)
     bag = subprocess.Popen(['ros2', 'bag', 'record', '-o', str(out / 'bag'), *(['--use-sim-time'] if sim_time else []),
@@ -433,6 +458,8 @@ def main():
             run.gripper()
         elif mode == 'weight':
             run.weight()
+        elif mode == 'spin':
+            run.spin()
         elif mode == 'wheel_full':
             run.still(3.0, arm=False)
             run.wheel_full()
