@@ -2,12 +2,17 @@
 # Parallel-mode test with the real robot on a box (wheels off the floor). Runs the sim side on this PC: Isaac
 # (sim/on_the_box.usda, headless, Pi link delay) and robot.launch.py mode:=virtual on domain 30, localhost only; then
 # twin/parallel.py in the foreground. Ctrl-C ends parallel.py (summary printed, CSV in twin/logs/) and stops the sim.
-# The real bringup must be up on the Pi first. In a second terminal (source ~/autobot_env), drive the real robot:
-#   python3 measure/scripts/run.py wheel_full   # about 2.5 min
-#   python3 measure/scripts/run.py arm          # about 5 min, arm clear of anything
+# Fan-out by default (parallel.py --fanout): the commander sends each command to both robots. The real bringup must be
+# up on the Pi first. In a second terminal (source ~/autobot_env), drive both robots:
+#   python3 measure/scripts/run.py wheel_full --twin   # about 2.5 min
+#   python3 measure/scripts/run.py arm --twin          # about 5 min, arm clear of anything
+# --relay instead, for a commander without fan-out (MoveIt, teleop): parallel.py relays the real commands and
+# reference, 40-80 ms late on the arm.
 # Optional third terminal for Foxglove / RViz: source ~/autobot_env && ros2 launch twin/view.launch.py
-# usage: twin/parallel_on_box.sh [extra parallel.py args, e.g. --no-arm]
+# usage: twin/parallel_on_box.sh [--relay] [extra parallel.py args, e.g. --no-arm]
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+mode=--fanout
+[ "$1" = --relay ] && { mode=; shift; }
 LOG=$ROOT/twin/logs
 mkdir -p "$LOG"
 stamp=$(date +%Y-%m-%d_%H%M%S)
@@ -43,4 +48,4 @@ grep -q "Configured and activated all" "$LOG/${stamp}_bringup.log" || { echo "co
 sleep 5  # the robot settles on the box
 
 source ~/autobot_env
-python3 "$ROOT/twin/parallel.py" --sim-domain 30 --log "$LOG" "$@"
+python3 "$ROOT/twin/parallel.py" --sim-domain 30 --log "$LOG" $mode "$@"

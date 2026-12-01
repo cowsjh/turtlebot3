@@ -98,7 +98,7 @@ source ~/autobot_env && python3 twin/parallel.py
   - `/cmd_vel`: sim 시계로 stamp를 다시 찍는다(diff_drive_controller가 명령 나이를 본다).
   - 팔·그리퍼: 실물 JTC의 `controller_state` reference를 위치만, 한 제어 주기(10 ms) 앞의 one-point 궤적으로 보낸다. MoveIt, `run.py`, teleop 무엇으로 움직여도 같다.
   - `/profile_controller/commands`: 서보 profile (raw step이 끈다).
-- 비교 (20 ms마다, 각자 최신 값):
+- 비교 (20 ms마다, 0.6초 전 같은 측정 시각의 두 로봇 값): 메시지 header stamp로 시각을 맞추고 그 사이를 보간한다. 실물 메시지가 Wi-Fi에서 묶였다 한꺼번에 와도(최대 0.3–0.4 s) 같은 순간끼리 비교한다. 시계 차이는 각 쪽의 최근 5초 `도착 − stamp` 최솟값으로 잡는다(`test_parallel_align.py`).
   - 오차가 쌓이지 않는 값: 팔 관절, 그리퍼, 바퀴 속도, base 속도(odom twist).
   - 오차가 쌓이는 값: base 위치. odom은 속도를 적분해서 작은 차이도 계속 커진다. 그래서 10초 구간마다 기준점을 다시 잡고, 구간마다 벌어진 거리·각도로 잰다.
   - 한쪽이 0.5 s 넘게 끊기면 비교를 멈추고 "lost"로 센다. sim의 실시간 배율도 잰다(0.95 미만이면 경고).

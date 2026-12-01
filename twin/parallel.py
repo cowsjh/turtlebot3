@@ -9,15 +9,20 @@ virtual OpenCR plus robot.launch.py mode:=virtual on this PC, use_sim_time). Rel
                                    trajectory restarted a spline the next one replaced before it moved: the sim arm
                                    stood still until the real one stopped (2026-11-30)
   /profile_controller/commands     servo profile (run.py turns it off for raw steps); the sim starts on the defaults
+--fanout relays none of these: the commanders send each command to both robots (twin/fanout.py,
+measure/scripts/run.py --twin), so the sim starts from the original command instead of the real reference one hop
+later (the relayed arm trails by 40-80 ms: the reference's way here, the one-point trajectory's control cycle and the
+sim's --command-delay counted a second time).
 At the start the sim arm and gripper go to the real pose, so both start alike. The sim is never corrected after that:
 this mode measures how far the model drifts from the real robot (correcting the sim would hide exactly that).
 
-Compared every SAMPLE_S, newest sample of each side:
+Compared every SAMPLE_S, both sides as measured at the same moment EVAL_DELAY_S ago (header stamps, see EVAL_DELAY_S;
+check: twin/test_parallel_align.py):
   arm joints, gripper, wheel speeds     errors stay bounded (the controllers pull both to the same command)
   base speed (odom twist)               bounded too
   base motion over WINDOW_S windows     odom poses integrate speed errors without bound, so the drift is measured per
                                         window from re-zeroed starts (mm and deg per window), not since the start
-A side whose /joint_states or /odom is older than STALE_S is lost: the comparison pauses and counts the time.
+A moment one side has no data for (lost messages, a gap over GAP_S) is lost: it is skipped and counted.
 The sim's real-time factor is checked: below 0.95 the sim falls behind and the errors grow for that reason alone.
 
 Into the real domain, for Foxglove / RViz (twin/view.launch.py): /twin/joint_states (the sim's), TF odom ->
@@ -25,7 +30,7 @@ twin/base_footprint (the sim's base motion from the real robot's start pose), /t
 names ERRORS: sim - real).
 
   source ~/autobot_env
-  python3 twin/parallel.py [--sim-domain 30] [--log twin/logs] [--no-arm]
+  python3 twin/parallel.py [--sim-domain 30] [--log twin/logs] [--no-arm] [--fanout]
 Output: a status line every second, twin/logs/<time>_parallel.csv (every sample, both robots), and on Ctrl-C a summary:
 rms / max per quantity, the delay that best aligns them (and the rms then), the per-window base drift, time lost.
 """
@@ -35,6 +40,7 @@ import math
 import os
 import threading
 import time
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 
@@ -57,6 +63,15 @@ GRIPPER = 'gripper_left_joint'
 WHEELS = ['wheel_left_joint', 'wheel_right_joint']
 SAMPLE_S = 0.02  # 50 Hz: fine enough to see the relay delay (a few control cycles)
 STALE_S = 0.5
+# Both robots are compared at the same moment of measurement, not at arrival: the real messages cross Wi-Fi in bursts
+# (2026-12-01: /joint_states gaps up to 342 ms, stamp to arrival p99 413 ms), so the newest real value was often
+# hundreds of ms old next to a fresh sim one. Each message is placed on this PC's wall clock by its header stamp plus
+# the side's clock offset (the smallest arrival - stamp over OFFSET_S: Pi vs PC clock, or sim time vs wall, plus the
+# fastest transit), and both sides are interpolated EVAL_DELAY_S in the past, once the late real messages are in.
+EVAL_DELAY_S = 0.6
+OFFSET_S = 5.0
+HISTORY_S = 3.0
+GAP_S = 0.1  # stamps further apart than this (lost messages) count as lost time
 WINDOW_S = 10.0
 # time_from_start of each relayed reference point: one control cycle (20 ms: the sim arm trailed the real one by 100-140
 # ms instead of 40-80 ms, replayed arm bag 2026-12-01)
@@ -80,31 +95,79 @@ def relative(pose, start):
 
 
 class Side:
-    """Newest /joint_states and /odom of one robot, with their arrival (wall) times."""
+    """One robot's /joint_states and /odom: the newest values (sync, the twin view) and a history on this PC's wall
+    clock (the comparison, see EVAL_DELAY_S)."""
 
     def __init__(self, node):
-        self.joints, self.vel, self.pose, self.twist, self.forward = {}, {}, None, (0.0, 0.0), None
+        self.joints, self.vel, self.pose, self.forward = {}, {}, None, None
         self.t_joints = self.t_odom = 0.0
+        self.js, self.od = deque(), deque()  # (header stamp, values)
+        self.delays, self.offset = deque(), None  # sliding minimum of arrival - stamp: (arrival, delay), increasing
         node.create_subscription(JointState, '/joint_states', self.on_joints, 10)
         node.create_subscription(Odometry, '/odom', self.on_odom, 10)
+
+    def stamp(self, header):
+        """The header stamp (s), and the side's clock offset updated with this message's delay."""
+        now, t = time.time(), header.stamp.sec + header.stamp.nanosec * 1e-9
+        while self.delays and self.delays[-1][1] >= now - t:
+            self.delays.pop()
+        self.delays.append((now, now - t))
+        while self.delays[0][0] < now - OFFSET_S:
+            self.delays.popleft()
+        self.offset = self.delays[0][1]
+        return t
+
+    @staticmethod
+    def keep(buf, t, values):
+        buf.append((t, values))
+        while buf[0][0] < t - HISTORY_S:
+            buf.popleft()
 
     def on_joints(self, m):
         self.joints.update(zip(m.name, m.position))
         self.vel.update(zip(m.name, m.velocity))
         self.t_joints = time.monotonic()
+        if all(n in self.joints for n in ARM + [GRIPPER] + WHEELS):
+            self.keep(self.js, self.stamp(m.header),
+                      [self.joints[n] for n in ARM] + [self.joints[GRIPPER]] + [self.vel[n] for n in WHEELS])
         if self.forward is not None:
             self.forward(m)
 
     def on_odom(self, m):
         p, t = m.pose.pose.position, m.twist.twist
-        self.pose, self.twist = (p.x, p.y, yaw_of(m.pose.pose.orientation)), (t.linear.x, t.angular.z)
+        self.pose = (p.x, p.y, yaw_of(m.pose.pose.orientation))
         self.t_odom = time.monotonic()
+        self.keep(self.od, self.stamp(m.header), [*self.pose, t.linear.x, t.angular.z])
 
     def fresh(self, now):
         return now - self.t_joints < STALE_S and now - self.t_odom < STALE_S and self.pose is not None
 
-    def sample(self):
-        return np.array([self.joints[n] for n in ARM] + [self.joints[GRIPPER]] + [self.vel[n] for n in WHEELS] + list(self.twist))
+    @staticmethod
+    def interp(buf, t, wrap=None):
+        """Values at stamp t, linear between the two stamps around it; None outside the history or across a gap."""
+        if len(buf) < 2 or not buf[0][0] <= t <= buf[-1][0]:
+            return None
+        ts = np.array([b[0] for b in buf])
+        i = int(np.searchsorted(ts, t))
+        if i == 0:
+            return np.array(buf[0][1])
+        (t0, v0), (t1, v1) = buf[i - 1], buf[i]
+        if t1 - t0 > GAP_S:
+            return None
+        v0, v1 = np.array(v0), np.array(v1)
+        d = v1 - v0
+        if wrap is not None:  # an angle across +-pi
+            d[wrap] = math.atan2(math.sin(d[wrap]), math.cos(d[wrap]))
+        return v0 + d * ((t - t0) / (t1 - t0) if t1 > t0 else 0.0)
+
+    def at(self, t):
+        """(sample in QUANTITIES order, odom pose) at wall time t (stamp t - offset), or None."""
+        if self.offset is None:
+            return None
+        j, o = self.interp(self.js, t - self.offset), self.interp(self.od, t - self.offset, wrap=2)
+        if j is None or o is None:
+            return None
+        return np.concatenate([j, o[3:5]]), (o[0], o[1], o[2])
 
 
 def node_in(domain, name, sim_time=False):
@@ -123,12 +186,14 @@ def node_in(domain, name, sim_time=False):
 class Relay:
     """Real -> sim commands, off until on.set()."""
 
-    def __init__(self, real_n, sim_n, arm):
+    def __init__(self, real_n, sim_n, arm, relay=True):
         self.sim_n, self.arm, self.on = sim_n, arm, threading.Event()
         self.counts = {'cmd_vel': 0, 'arm': 0, 'gripper': 0, 'profile': 0}
         self.cmd = sim_n.create_publisher(TwistStamped, '/cmd_vel', 10)
         self.traj = {c: sim_n.create_publisher(JointTrajectory, f'/{c}_controller/joint_trajectory', 10) for c in ('arm', 'gripper')}
         self.profile = sim_n.create_publisher(Float64MultiArray, '/profile_controller/commands', 10)
+        if not relay:  # --fanout: the commanders send to the sim themselves (twin/fanout.py)
+            return
         real_n.create_subscription(TwistStamped, '/cmd_vel', self.on_cmd, 10)
         real_n.create_subscription(Float64MultiArray, '/profile_controller/commands', self.on_profile, 10)
         for c in ('arm', 'gripper'):
@@ -226,13 +291,15 @@ def main():
     ap.add_argument('--sim-domain', type=int, default=30)
     ap.add_argument('--log', type=Path, default=Path(__file__).resolve().parent / 'logs')
     ap.add_argument('--no-arm', action='store_true', help='relay /cmd_vel only (the arms keep their own commands)')
+    ap.add_argument('--fanout', action='store_true',
+                    help='relay nothing: the commanders send to the sim too (twin/fanout.py, run.py --twin)')
     args = ap.parse_args()
     if args.real_domain == args.sim_domain:
         raise SystemExit('the real and the sim robot need different ROS domains')
     real_n = node_in(args.real_domain, 'twin_parallel_real')
     sim_n = node_in(args.sim_domain, 'twin_parallel_sim', sim_time=True)
     real, sim = Side(real_n), Side(sim_n)
-    relay, view = Relay(real_n, sim_n, not args.no_arm), TwinView(real_n)
+    relay, view = Relay(real_n, sim_n, not args.no_arm, relay=not args.fanout), TwinView(real_n)
     sim.forward = lambda m: view.on_sim_joints(m, sim)
 
     try:
@@ -249,14 +316,14 @@ def main():
             print(f'sim arm -> the real pose over {SYNC_S:.0f} s, sim servo profile -> defaults', flush=True)
             relay.sync_arm(real)
         view.starts = (real.pose, sim.pose)
-        window = (time.monotonic(), real.pose, sim.pose)
         relay.on.set()
         print('relaying and comparing (Ctrl-C ends)', flush=True)
 
         args.log.mkdir(parents=True, exist_ok=True)
         path = args.log / f'{datetime.now():%Y-%m-%d_%H%M%S}_parallel.csv'
-        rows, windows, lost, t0, t_print = [], [], 0.0, time.monotonic(), 0.0
+        rows, windows, lost, t0, t_print = [], [], 0.0, time.time(), 0.0
         clock, rtf = (time.monotonic(), sim_n.get_clock().now().nanoseconds * 1e-9), float('nan')
+        window = None  # (wall time, real pose, sim pose) at the start of the current drift window
         with open(path, 'w', newline='') as f:
             w = csv.writer(f)
             w.writerow(['t', 'state'] + [f'{s}_{n}' for s in ('real', 'sim') for n, _, _ in QUANTITIES])
@@ -267,28 +334,32 @@ def main():
                     if now - clock[0] >= 5.0:  # sim seconds per wall second
                         s_now = sim_n.get_clock().now().nanoseconds * 1e-9
                         rtf, clock = (s_now - clock[1]) / (now - clock[0]), (now, s_now)
-                    if not (real.fresh(now) and sim.fresh(now)):
+                    t = time.time() - EVAL_DELAY_S  # the moment compared: both sides measured then
+                    ra, sa = real.at(t), sim.at(t)
+                    if ra is None or sa is None:
                         lost += SAMPLE_S
-                        w.writerow([f'{now - t0:.2f}', 'lost'])
-                        window = (now, real.pose, sim.pose)  # a window does not span a gap
+                        w.writerow([f'{t - t0:.2f}', 'lost'])
+                        window = None  # a window does not span a gap
                         if now - t_print >= 1.0:
                             t_print = now
-                            print(f'{now - t0:6.1f} s  LOST: real {"ok" if real.fresh(now) else "stale"}, '
-                                  f'sim {"ok" if sim.fresh(now) else "stale"}', flush=True)
+                            print(f'{t - t0:6.1f} s  LOST: real {"ok" if ra is not None else "no data"}, '
+                                  f'sim {"ok" if sa is not None else "no data"}', flush=True)
                         continue
-                    r, s = real.sample(), sim.sample()
+                    (r, rpose), (s, spose) = ra, sa
                     rows.append(np.concatenate([r, s]))
-                    w.writerow([f'{now - t0:.2f}', 'sync'] + [f'{x:.5f}' for x in np.concatenate([r, s])])
-                    rr, sr = relative(real.pose, window[1]), relative(sim.pose, window[2])
+                    w.writerow([f'{t - t0:.2f}', 'sync'] + [f'{x:.5f}' for x in np.concatenate([r, s])])
+                    if window is None:
+                        window = (t, rpose, spose)
+                    rr, sr = relative(rpose, window[1]), relative(spose, window[2])
                     drift = (math.hypot(sr[0] - rr[0], sr[1] - rr[1]) * 1e3, math.degrees(sr[2] - rr[2]))
-                    if now - window[0] >= WINDOW_S:
+                    if t - window[0] >= WINDOW_S:
                         windows.append(drift)
-                        window = (now, real.pose, sim.pose)
+                        window = (t, rpose, spose)
                     err = (s - r) * np.array([q[1] for q in QUANTITIES])
                     view.publish_error(list(err) + list(drift))
                     if now - t_print >= 1.0:
                         t_print = now
-                        print(f'{now - t0:6.1f} s  arm {np.round(err[:4], 2).tolist()} deg  gripper {err[4]:+.1f} mm  '
+                        print(f'{t - t0:6.1f} s  arm {np.round(err[:4], 2).tolist()} deg  gripper {err[4]:+.1f} mm  '
                               f'wheels {np.round(err[5:7], 2).tolist()} rad/s  base {err[7]:+.0f} mm/s {err[8]:+.1f} deg/s  '
                               f'window {drift[0]:.0f} mm {drift[1]:+.1f} deg  sim RTF {rtf:.2f}  relayed {relay.counts}'
                               + ('  (sim slower than real: errors grow from that alone)' if rtf < 0.95 else ''), flush=True)

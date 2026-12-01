@@ -11,6 +11,8 @@ segments, so analyze.py can compute several items of measure/README.md from the 
     python3 measure/scripts/run.py wheel_full  # wheels off the floor (about 2.5 min)
     add --sim-time against the Isaac virtual robot (mode:=virtual runs on its /clock): segments, holds and the bag
     then use sim time, so the run means the same however fast Isaac goes. --no-camera leaves camera_info out.
+    add --twin in parallel mode: every command goes to the sim robot too (twin/fanout.py, domain 30), at the same
+    time as to the real one; start twin/parallel.py with --fanout then (twin/parallel_on_box.sh does).
 Output: measure/bags/<yyyy-mm-dd_HHMMSS>_<arm|wheel>/ (the bag plus segments.json, the time window of each segment).
 
 Segments, in order:
@@ -83,15 +85,17 @@ WHEEL_PROFILES = (  # (name, linear or angular, duration s, f(t) -> value)
     ('long lin 0.10', 'lin', 31.5, lambda t: 0.1 if t < 30 else 0.0),
 )
 GRIPPER_STEPS = (0.0229, 0.020, 0.015, 0.010, 0.005, 0.0, -0.0063)  # gripper_left_joint, m (URDF range)
+ACTIONS = ('/arm_controller/follow_joint_trajectory', '/gripper_controller/follow_joint_trajectory')
 TOPICS = ['/joint_states', '/arm_controller/controller_state', '/imu', '/odom', '/cmd_vel',
           '/camera/color/camera_info', '/rosout']  # camera_info carries the image stamps without the image data
 
 
 class Run:
-    def __init__(self, out, sim_time=False):
+    def __init__(self, out, sim_time=False, twin=None):
+        self.twin = twin  # twin/fanout.py Twin: the same commands to the sim robot
         self.node = rclpy.create_node('measure_run', parameter_overrides=[Parameter('use_sim_time', value=sim_time)])
-        self.arm = ActionClient(self.node, FollowJointTrajectory, '/arm_controller/follow_joint_trajectory')
-        self.hand = ActionClient(self.node, FollowJointTrajectory, '/gripper_controller/follow_joint_trajectory')
+        self.arm = ActionClient(self.node, FollowJointTrajectory, ACTIONS[0])
+        self.hand = ActionClient(self.node, FollowJointTrajectory, ACTIONS[1])
         self.joints = {}
         self.node.create_subscription(JointState, '/joint_states', lambda m: self.joints.update(zip(m.name, m.position)), 10)
         self.cmd_vel = self.node.create_publisher(TwistStamped, '/cmd_vel', 10)
@@ -135,6 +139,8 @@ class Run:
         goal.trajectory.points = [JointTrajectoryPoint(positions=list(q), velocities=list(v),
                                                        time_from_start=Duration(sec=int(t), nanosec=int(t % 1 * 1e9)))
                                   for q, v, t in points]
+        if self.twin:
+            self.twin.send_goal(FollowJointTrajectory, ACTIONS[client is self.hand], goal)
         handle = client.send_goal_async(goal)
         rclpy.spin_until_future_complete(self.node, handle)
         if not handle.result().accepted:
@@ -174,7 +180,10 @@ class Run:
 
     def set_profile(self, acceleration, velocity):
         """Profile Acceleration / Velocity of joint1-4 (0 = none, -1 = the bringup's values)."""
-        self.profile.publish(Float64MultiArray(data=[float(acceleration), float(velocity)]))
+        msg = Float64MultiArray(data=[float(acceleration), float(velocity)])
+        self.profile.publish(msg)
+        if self.twin:
+            self.twin.publish(Float64MultiArray, '/profile_controller/commands', msg)
         self.hold(0.3)
 
     def raw_step(self, name):
@@ -252,7 +261,7 @@ class Run:
                         msg = TwistStamped()
                         msg.header.stamp = self.node.get_clock().now().to_msg()
                         msg.twist.linear.x, msg.twist.angular.z = value * linear, value * angular
-                        self.cmd_vel.publish(msg)
+                        self.publish_cmd(msg)
                         rclpy.spin_once(self.node, timeout_sec=0.05)
 
 
@@ -260,7 +269,12 @@ class Run:
         msg = TwistStamped()
         msg.header.stamp = self.node.get_clock().now().to_msg()
         msg.twist.linear.x, msg.twist.angular.z = linear, angular
+        self.publish_cmd(msg)
+
+    def publish_cmd(self, msg):
         self.cmd_vel.publish(msg)
+        if self.twin:
+            self.twin.publish(TwistStamped, '/cmd_vel', msg)
 
     def odom_from(self, p0, kind):
         """Distance along the start heading (m) or heading change (rad), unwrapped by the caller for turns."""
@@ -348,7 +362,8 @@ class Run:
 def main():
     args = sys.argv[1:]
     no_camera, sim_time, tape_only = '--no-camera' in args, '--sim-time' in args, '--tape-only' in args
-    args = [a for a in args if a not in ('--no-camera', '--sim-time', '--tape-only')]
+    fanout = '--twin' in args
+    args = [a for a in args if a not in ('--no-camera', '--sim-time', '--tape-only', '--twin')]
     if args not in (['arm'], ['wheel'], ['stiction'], ['drive'], ['gripper'], ['wheel_full']):
         sys.exit(__doc__)
     mode = args[0]
@@ -360,8 +375,13 @@ def main():
                            stdin=subprocess.DEVNULL,  # its keyboard controls would take the terminal from ask()
                            stdout=open(out / 'record.log', 'w'), stderr=subprocess.STDOUT)
     rclpy.init()
+    twin = None
     try:
-        run = Run(out, sim_time)
+        if fanout:
+            sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'twin'))
+            from fanout import Twin
+            twin = Twin()
+        run = Run(out, sim_time, twin)
         end = time.monotonic() + 20.0
         while sim_time and run.now() == 0.0:  # no /clock yet
             if time.monotonic() > end:
@@ -403,6 +423,8 @@ def main():
     finally:
         bag.send_signal(signal.SIGINT)
         bag.wait(timeout=20)
+        if twin:
+            twin.stop()
         rclpy.shutdown()
     print(f'done: {out}\n  python3 measure/scripts/analyze.py {out}')
 
