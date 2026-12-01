@@ -10,7 +10,7 @@ times a second, so the state is written at RATE_HZ (setting exts."turtlebot.shad
 message came; the ROS callbacks run on their own executor thread, not in the physics step.
 Messages older than STALE_S count as lost: the shadow holds the last state and says so; it follows again when they
 come back. Status every LOG_S on stdout.
-Start Isaac in the real robot's ROS domain (source ~/autobot_env), without turtlebot.vopencr: sim/run_isaac.py --shadow.
+Start Isaac in the real robot's ROS domain (source ~/autobot_env), without turtlebot.vopencr: sim/run_virtual.py --shadow.
 """
 import math
 import threading

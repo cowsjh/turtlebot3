@@ -235,62 +235,73 @@ def main():
     relay, view = Relay(real_n, sim_n, not args.no_arm), TwinView(real_n)
     sim.forward = lambda m: view.on_sim_joints(m, sim)
 
-    print(f'real domain {args.real_domain}, sim domain {args.sim_domain}: waiting for both robots', flush=True)
-    wait_for(lambda: real.fresh(time.monotonic()) and sim.fresh(time.monotonic()), 60, 'robot (joint_states and odom on both sides)')
-    if not args.no_arm:
-        print(f'sim arm -> the real pose over {SYNC_S:.0f} s, sim servo profile -> defaults', flush=True)
-        relay.sync_arm(real)
-    view.starts = (real.pose, sim.pose)
-    window = (time.monotonic(), real.pose, sim.pose)
-    relay.on.set()
-    print('relaying and comparing (Ctrl-C ends)', flush=True)
+    try:
+        print(f'real domain {args.real_domain}, sim domain {args.sim_domain}: waiting for both robots (Ctrl-C ends)',
+              flush=True)
+        t_wait = time.monotonic()
+        while not (real.fresh(now := time.monotonic()) and sim.fresh(now)):  # as long as it takes: the sim stays up
+            if now - t_wait >= 10.0:
+                t_wait = now
+                print(f'  still waiting: real {"ok" if real.fresh(now) else "no joint_states/odom"}, '
+                      f'sim {"ok" if sim.fresh(now) else "no joint_states/odom"}', flush=True)
+            time.sleep(0.1)
+        if not args.no_arm:
+            print(f'sim arm -> the real pose over {SYNC_S:.0f} s, sim servo profile -> defaults', flush=True)
+            relay.sync_arm(real)
+        view.starts = (real.pose, sim.pose)
+        window = (time.monotonic(), real.pose, sim.pose)
+        relay.on.set()
+        print('relaying and comparing (Ctrl-C ends)', flush=True)
 
-    args.log.mkdir(parents=True, exist_ok=True)
-    path = args.log / f'{datetime.now():%Y-%m-%d_%H%M%S}_parallel.csv'
-    rows, windows, lost, t0, t_print = [], [], 0.0, time.monotonic(), 0.0
-    clock, rtf = (time.monotonic(), sim_n.get_clock().now().nanoseconds * 1e-9), float('nan')
-    with open(path, 'w', newline='') as f:
-        w = csv.writer(f)
-        w.writerow(['t', 'state'] + [f'{s}_{n}' for s in ('real', 'sim') for n, _, _ in QUANTITIES])
-        try:
-            while True:
-                time.sleep(SAMPLE_S)
-                now = time.monotonic()
-                if now - clock[0] >= 5.0:  # sim seconds per wall second
-                    s_now = sim_n.get_clock().now().nanoseconds * 1e-9
-                    rtf, clock = (s_now - clock[1]) / (now - clock[0]), (now, s_now)
-                if not (real.fresh(now) and sim.fresh(now)):
-                    lost += SAMPLE_S
-                    w.writerow([f'{now - t0:.2f}', 'lost'])
-                    window = (now, real.pose, sim.pose)  # a window does not span a gap
+        args.log.mkdir(parents=True, exist_ok=True)
+        path = args.log / f'{datetime.now():%Y-%m-%d_%H%M%S}_parallel.csv'
+        rows, windows, lost, t0, t_print = [], [], 0.0, time.monotonic(), 0.0
+        clock, rtf = (time.monotonic(), sim_n.get_clock().now().nanoseconds * 1e-9), float('nan')
+        with open(path, 'w', newline='') as f:
+            w = csv.writer(f)
+            w.writerow(['t', 'state'] + [f'{s}_{n}' for s in ('real', 'sim') for n, _, _ in QUANTITIES])
+            try:
+                while True:
+                    time.sleep(SAMPLE_S)
+                    now = time.monotonic()
+                    if now - clock[0] >= 5.0:  # sim seconds per wall second
+                        s_now = sim_n.get_clock().now().nanoseconds * 1e-9
+                        rtf, clock = (s_now - clock[1]) / (now - clock[0]), (now, s_now)
+                    if not (real.fresh(now) and sim.fresh(now)):
+                        lost += SAMPLE_S
+                        w.writerow([f'{now - t0:.2f}', 'lost'])
+                        window = (now, real.pose, sim.pose)  # a window does not span a gap
+                        if now - t_print >= 1.0:
+                            t_print = now
+                            print(f'{now - t0:6.1f} s  LOST: real {"ok" if real.fresh(now) else "stale"}, '
+                                  f'sim {"ok" if sim.fresh(now) else "stale"}', flush=True)
+                        continue
+                    r, s = real.sample(), sim.sample()
+                    rows.append(np.concatenate([r, s]))
+                    w.writerow([f'{now - t0:.2f}', 'sync'] + [f'{x:.5f}' for x in np.concatenate([r, s])])
+                    rr, sr = relative(real.pose, window[1]), relative(sim.pose, window[2])
+                    drift = (math.hypot(sr[0] - rr[0], sr[1] - rr[1]) * 1e3, math.degrees(sr[2] - rr[2]))
+                    if now - window[0] >= WINDOW_S:
+                        windows.append(drift)
+                        window = (now, real.pose, sim.pose)
+                    err = (s - r) * np.array([q[1] for q in QUANTITIES])
+                    view.publish_error(list(err) + list(drift))
                     if now - t_print >= 1.0:
                         t_print = now
-                        print(f'{now - t0:6.1f} s  LOST: real {"ok" if real.fresh(now) else "stale"}, '
-                              f'sim {"ok" if sim.fresh(now) else "stale"}', flush=True)
-                    continue
-                r, s = real.sample(), sim.sample()
-                rows.append(np.concatenate([r, s]))
-                w.writerow([f'{now - t0:.2f}', 'sync'] + [f'{x:.5f}' for x in np.concatenate([r, s])])
-                rr, sr = relative(real.pose, window[1]), relative(sim.pose, window[2])
-                drift = (math.hypot(sr[0] - rr[0], sr[1] - rr[1]) * 1e3, math.degrees(sr[2] - rr[2]))
-                if now - window[0] >= WINDOW_S:
-                    windows.append(drift)
-                    window = (now, real.pose, sim.pose)
-                err = (s - r) * np.array([q[1] for q in QUANTITIES])
-                view.publish_error(list(err) + list(drift))
-                if now - t_print >= 1.0:
-                    t_print = now
-                    print(f'{now - t0:6.1f} s  arm {np.round(err[:4], 2).tolist()} deg  gripper {err[4]:+.1f} mm  '
-                          f'wheels {np.round(err[5:7], 2).tolist()} rad/s  base {err[7]:+.0f} mm/s {err[8]:+.1f} deg/s  '
-                          f'window {drift[0]:.0f} mm {drift[1]:+.1f} deg  sim RTF {rtf:.2f}  relayed {relay.counts}'
-                          + ('  (sim slower than real: errors grow from that alone)' if rtf < 0.95 else ''), flush=True)
-        except KeyboardInterrupt:
-            pass
-    relay.on.clear()
-    if rows:
-        summary(rows, windows, lost, path)
-    real_n.stop()
-    sim_n.stop()
+                        print(f'{now - t0:6.1f} s  arm {np.round(err[:4], 2).tolist()} deg  gripper {err[4]:+.1f} mm  '
+                              f'wheels {np.round(err[5:7], 2).tolist()} rad/s  base {err[7]:+.0f} mm/s {err[8]:+.1f} deg/s  '
+                              f'window {drift[0]:.0f} mm {drift[1]:+.1f} deg  sim RTF {rtf:.2f}  relayed {relay.counts}'
+                              + ('  (sim slower than real: errors grow from that alone)' if rtf < 0.95 else ''), flush=True)
+            except KeyboardInterrupt:
+                pass
+        relay.on.clear()
+        if rows:
+            summary(rows, windows, lost, path)
+    except KeyboardInterrupt:  # before the comparison started
+        pass
+    finally:  # the executors end before the contexts, or rclpy aborts on exit
+        real_n.stop()
+        sim_n.stop()
 
 
 if __name__ == '__main__':

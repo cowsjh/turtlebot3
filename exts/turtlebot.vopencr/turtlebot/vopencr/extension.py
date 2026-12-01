@@ -31,12 +31,19 @@ GRIPPER_N_PER_A = 73.5  # finger force per servo current, grip test 2026-10-28 (
 KT = 4.1 / 2.3  # Nm/A at the output shaft, XM430-W350 stall torque / stall current at 12 V (e-Manual)
 # Wheel servo velocity PI: the asset's velocity drive is the P term (sim/build_robot.py WHEEL_DAMPING); this is the I
 # term, a torque on the lag of the wheel's multi-turn angle behind the integral of the command. It keeps the commanded
-# speed under load and the robot still when the arm swings (sim/checks/wheels.py: 2.1 mm of travel while the arm
-# reaches out and back; without it the robot rolled). 0.02 Nm/rad: the real lifted wheels do not overshoot (cmd_vel
-# steps, ramps and sines, 2026-11-30); the lifted sim wheel overshoots 2 % (0.05: 5 %, 0.01: 1.3 % but 0.957 of the
-# speed on the floor). An effort, not a drive position target: Isaac wraps the wheel angle to +-pi, and a target
-# across the wrap kicked the wheel to 1.8 x its speed once a turn.
-WHEEL_I_STIFFNESS = 0.02  # Nm/rad
+# speed under load and the robot still when the arm swings (sim/checks/wheels.py: 2.5 mm of travel while the arm
+# reaches out and back; without it the robot rolled). An effort, not a drive position target: Isaac wraps the wheel
+# angle to +-pi, and a target across the wrap kicked the wheel to 1.8 x its speed once a turn.
+# Conditional integration: the reference follows the command only while the wheel is within WHEEL_I_BAND of it. In a
+# speed step it follows the wheel instead, so the lag built while accelerating is not won back afterwards: with the
+# plain integral the lifted sim wheel ran 1-2 % over the command for seconds after every step (lag / (I / damping),
+# a 2 s time constant), the real one does not (parallel mode on the box, 2026-12-01: 3.2 deg more turn after
+# wheel_full). Under load (the floor, the arm swinging) the wheel stays inside the band and the integral holds speed.
+# 0.1 Nm/rad (0.02 before, held down by the windup): the floor run reaches the goal in 1.1 s (0.02: 0.97 of it after
+# 3 s); lifted, every wheel_full step settles on the servo's goal units with at most 1 unit over, and the wheels match
+# the real ones' position rate within 0.3 % (2026-12-01).
+WHEEL_I_STIFFNESS = 0.1  # Nm/rad
+WHEEL_I_BAND = 0.3  # rad/s, ~10 % of the 0.1 m/s wheel speed; the floor's 4 % speed loss without the integral is inside
 WHEEL_MAX_EFFORT = 3.0  # Nm, the drive's cap (XM430-W210 stall)
 # Arm gear friction as an explicit effort (joint1-4). PhysX joint friction cannot stand in for it: it acts against the
 # drive, not the motion, so on a gravity-loaded joint it adds to gravity and the arm sags more (friction probe,
@@ -54,10 +61,11 @@ ARM_STICK_VEL = 0.01  # rad/s: a slipping joint slower than this sticks again
 # the lightest joint (armature 0.0055 kg m^2 at 200 Hz: stiffness < 880, damping < 2.2)
 ARM_STICK_STIFFNESS = 100.0  # Nm/rad
 ARM_STICK_DAMPING = 0.3  # Nm s/rad
-# Extra delay of the servo setpoints, s (setting exts."turtlebot.vopencr".command_delay_s, run_isaac.py --command-delay):
-# the link the board itself does not have here. With the bringup on the Pi the real wheels reach half speed 87-106 ms
-# after the cmd_vel stamp, the sim with the bringup on this PC 60-80 ms (lifted, 2026-11-30): Wi-Fi and the Pi's
-# control loop. 0 by default (the bringup on the same PC as on the real robot with the OpenCR on the PC).
+# Extra delay of the servo setpoints, s (setting exts."turtlebot.vopencr".command_delay_s, run_virtual.py
+# --command-delay): the link the board itself does not have here. With the bringup on the Pi the real wheels reach
+# half speed 87-106 ms after the cmd_vel stamp, the sim with the bringup on this PC 60-80 ms (lifted, 2026-11-30):
+# Wi-Fi and the Pi's control loop. 0 by default (the bringup on the same PC as on the real robot with the OpenCR on
+# the PC).
 COMMAND_DELAY = '/exts/turtlebot.vopencr/command_delay_s'
 SIM_TIME = '/turtlebot/sim_time'  # carb setting: physics time after the step in progress, read by turtlebot.sensors
 
@@ -112,6 +120,7 @@ class Plant:
         j = self.j
         self.wi, self.ai = j.index(WHEELS), j.index(ARM)
         self.wheel_raw, self.wheel_turns = None, None  # multi-turn wheel encoder (Isaac wraps the angle)
+        self.wheel_qd = [0.0, 0.0]  # wheel speeds at the last step (WHEEL_I_BAND)
         # Servo Present Current = the implicit PD drive's effort / KT, recomputed from the gains (the tensor API only
         # reports applied efforts, not drive forces). ponytail: wheels report 0 A (the HAL takes arm currents only).
         self.kp, self.kd = j.stiffness[0, self.ai].copy(), j.damping[0, self.ai].copy()
@@ -150,7 +159,8 @@ class Plant:
         if self.wheel_ref is None or not all(self.torque[:2]):
             self.wheel_ref = list(self.wheel_turns) if self.wheel_turns is not None else None
         if self.wheel_ref is not None:
-            self.wheel_ref = [r + v * dt for r, v in zip(self.wheel_ref, wheel_vel)]
+            self.wheel_ref = [r + (v if abs(v - w) < WHEEL_I_BAND else w) * dt
+                              for r, v, w in zip(self.wheel_ref, wheel_vel, self.wheel_qd)]
             on = [bool(t) for t in self.torque[:2]]
             self.j.forces[0, self.wi] = [float(np.clip(WHEEL_I_STIFFNESS * (r - t), -WHEEL_MAX_EFFORT, WHEEL_MAX_EFFORT)) * o
                                          for r, t, o in zip(self.wheel_ref, self.wheel_turns, on)]
@@ -201,6 +211,7 @@ class Plant:
             self.wheel_turns = [t + (r - p0 + math.pi) % (2 * math.pi) - math.pi
                                 for t, r, p0 in zip(self.wheel_turns, raw, self.wheel_raw)]
         self.wheel_raw = raw
+        self.wheel_qd = [float(vel[i]) for i in self.wi]
         # Arm velocity from the position change over the step, as the servo's encoder gives it: PhysX reports a
         # velocity on a gravity-loaded joint at rest (joint3 at stow -0.12 rad/s, position constant; 2026-11-29),
         # which would show in /joint_states and, through the damping term, cut the current by 25 %.

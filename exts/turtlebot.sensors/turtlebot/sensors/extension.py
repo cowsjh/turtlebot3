@@ -18,7 +18,7 @@ Prim attributes:
   float    noise:depth_k_per_m  optional depth noise, sigma(z) = k * z^2
 LiDAR range noise is the prim's own omni:sensor:Core:rangeAccuracyM (applied by RTX).
 frame_id is the parent Xform name (the URDF frame) unless ros:frame_ids says otherwise.
-The setting /exts/turtlebot.sensors/namespace (e.g. /twin, sim/run_isaac.py --shadow) prefixes every topic, /clock too,
+The setting /exts/turtlebot.sensors/namespace (e.g. /twin, sim/run_virtual.py --shadow) prefixes every topic, /clock too,
 so a shadow in the real robot's ROS domain publishes beside the real drivers.
 """
 import math

@@ -58,27 +58,27 @@ sudo apt install ros-lyrical-dynamixel-sdk ros-lyrical-coin-d4-driver
 source /opt/ros/lyrical/setup.bash
 ```
 
-GUI로 실행:
+GUI로 실행 (기본 씬 `on_the_box`):
 
 ```bash
-~/IsaacSim_venv/bin/python sim/run_isaac.py
+~/IsaacSim_venv/bin/python sim/run_virtual.py
 ```
 
-headless로 실행:
+바닥 씬을 headless로 실행:
 
 ```bash
-~/IsaacSim_venv/bin/python sim/run_isaac.py --headless
+~/IsaacSim_venv/bin/python sim/run_virtual.py scene --headless
 ```
 
 로그에 `[turtlebot.vopencr] board powered on`이 뜨고 약 8초 뒤 펌웨어 부팅이 끝난다.
 
-`run_isaac.py` 옵션:
+`run_virtual.py` 인자:
 
-| 옵션 | 하는 일 |
+| 인자 | 하는 일 |
 | --- | --- |
+| `[scene]` | `sim/` 안의 씬 이름 또는 `.usda` 경로. 기본 `on_the_box`: 몸체만 받치는 상자(0.30 × 0.20 × 0.10 m) 위, 바퀴는 떠 있음 (바퀴·parallel 시험). `scene`: 바닥 |
 | `--headless` | 창 없이 실행. 뷰포트를 그리지 않는다 |
 | `--fast` | 실시간 상한을 끈다 (데이터 수집용) |
-| `--lift` | 로봇을 5 cm 들어 고정한다 (바퀴 띄움 시험) |
 | `--command-delay 0.025` | 서보 명령을 그만큼 늦게 적용한다. 실물 bringup을 Pi에서 돌릴 때의 Wi-Fi·Pi 경로 지연(바퀴 반 속도까지 실물 87–106 ms, sim 60–80 ms → 25 ms를 넣으면 85–110 ms) |
 | `--shadow` | 가상 OpenCR 대신 실물 상태를 따라가는 shadow mode (`twin/README.md`) |
 
@@ -86,13 +86,13 @@ headless로 실행:
 
 | 무엇 | 쓰는 시간 |
 | --- | --- |
-| Isaac 물리 | 200 Hz, 앱 갱신 한 번에 10 ms (`sim/scene.usda`, `sim/run_isaac.py`) |
+| Isaac 물리 | 200 Hz, 앱 갱신 한 번에 10 ms (`sim/scene.usda`, `sim/run_virtual.py`) |
 | `/clock` | 가상 OpenCR의 보드 시계(물리 시간)를 `turtlebot.sensors`가 앱 갱신마다(10 ms) 센서 메시지 바로 앞에 publish. stamp가 `/clock`보다 앞서지 않는다. Stop → Play에도 되돌아가지 않는다 |
 | 가상 OpenCR 펌웨어 | 물리 시간 (millis, 서보 profile, 10 ms 서보 read) |
 | `mode:=virtual` bringup, MoveIt | `use_sim_time` (controller_manager 100 Hz도 sim 시간 기준) |
 | LiDAR·카메라 stamp와 주기 | 물리 시간 (카메라는 30/40 ms가 번갈아 평균 30 Hz) |
 
-그래서 GUI나 카메라 렌더링 때문에 Isaac이 실시간보다 느려도 로봇 쪽 타이밍은 실물과 같다. 느려진 만큼 전체가 천천히 돌 뿐이다. 실제 속도는 `run_isaac.py`가 10초마다 찍는 `real-time factor`로 본다. 기본은 실시간을 넘지 않고, `--fast`를 주면 상한 없이 돈다.
+그래서 GUI나 카메라 렌더링 때문에 Isaac이 실시간보다 느려도 로봇 쪽 타이밍은 실물과 같다. 느려진 만큼 전체가 천천히 돌 뿐이다. 실제 속도는 `run_virtual.py`가 10초마다 찍는 `real-time factor`로 본다. 기본은 실시간을 넘지 않고, `--fast`를 주면 상한 없이 돈다.
 
 이 노트북(RTX 5060 8 GB)에서 상한 없이 잰 headless 속도 (2026-12-01):
 
@@ -108,7 +108,7 @@ LiDAR와 카메라는 누가 구독할 때만 렌더링한다. 카메라를 구�
 속도를 정한 것들:
 - 깨어 있는 로봇의 물리가 업데이트당 약 5 ms를 썼다. 원인은 URDF importer가 넣은 관절 솔버 반복 32회였다. 8회로 낮췄다(`build_robot.py` `ARTICULATION_ITERATIONS`). 팔·잡기·바퀴 점검과 measure arm·stiction 결과는 32회와 같았다.
 - 가상 OpenCR이 `isaacsim.core.experimental` Articulation wrapper로 physics step마다 10번 넘게 호출했다(호출당 15–80 µs). `omni.physics.tensors` numpy view로 바꾸고 한 step에 값마다 한 번씩만 보낸다(step당 약 0.9 ms → 0.25 ms).
-- 물리가 자세를 USD 대신 Fabric에 쓴다(`run_isaac.py`, 업데이트당 약 0.7 ms 절약). USD prim은 실행 중에 원래 자세 그대로 남는다.
+- 물리가 자세를 USD 대신 Fabric에 쓴다(`run_virtual.py`, 업데이트당 약 0.7 ms 절약). USD prim은 실행 중에 원래 자세 그대로 남는다.
 
 `mode:=virtual`에 붙이는 노드(MoveIt, 직접 띄운 노드, `ros2 bag record`)도 `use_sim_time:=true`로 띄운다. 그렇지 않으면 stamp와 시간 계산이 어긋난다.
 

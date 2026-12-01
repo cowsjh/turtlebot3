@@ -1,0 +1,46 @@
+#!/bin/bash
+# Parallel-mode test with the real robot on a box (wheels off the floor). Runs the sim side on this PC: Isaac
+# (sim/on_the_box.usda, headless, Pi link delay) and robot.launch.py mode:=virtual on domain 30, localhost only; then
+# twin/parallel.py in the foreground. Ctrl-C ends parallel.py (summary printed, CSV in twin/logs/) and stops the sim.
+# The real bringup must be up on the Pi first. In a second terminal (source ~/autobot_env), drive the real robot:
+#   python3 measure/scripts/run.py wheel_full   # about 2.5 min
+#   python3 measure/scripts/run.py arm          # about 5 min, arm clear of anything
+# Optional third terminal for Foxglove / RViz: source ~/autobot_env && ros2 launch twin/view.launch.py
+# usage: twin/parallel_on_box.sh [extra parallel.py args, e.g. --no-arm]
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+LOG=$ROOT/twin/logs
+mkdir -p "$LOG"
+stamp=$(date +%Y-%m-%d_%H%M%S)
+
+sim_env() {
+  source /opt/ros/lyrical/setup.bash
+  source "$ROOT/ros2_ws/install/setup.bash"
+  unset ROS_STATIC_PEERS
+  export ROS_DOMAIN_ID=30 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+}
+
+pids=()
+stop() {
+  for p in "${pids[@]}"; do kill -INT -- -"$p" 2>/dev/null; done
+  sleep 5
+  for p in "${pids[@]}"; do kill -9 -- -"$p" 2>/dev/null; done
+}
+trap stop EXIT
+
+# Each sim process in its own process group (setsid), so stop() ends it with all its children
+(sim_env; exec setsid ~/IsaacSim_venv/bin/python "$ROOT/sim/run_virtual.py" on_the_box --headless --command-delay 0.025) \
+  > "$LOG/${stamp}_isaac.log" 2>&1 &
+pids+=($!)
+echo "Isaac starting (log: twin/logs/${stamp}_isaac.log)"
+for _ in $(seq 120); do grep -q "SIM READY" "$LOG/${stamp}_isaac.log" || ! kill -0 "${pids[0]}" 2>/dev/null && break; sleep 2; done
+grep -q "SIM READY" "$LOG/${stamp}_isaac.log" || { echo "Isaac not ready, see the log"; exit 1; }
+
+(sim_env; exec setsid ros2 launch turtlebot_bringup robot.launch.py mode:=virtual) > "$LOG/${stamp}_bringup.log" 2>&1 &
+pids+=($!)
+echo "sim bringup starting (log: twin/logs/${stamp}_bringup.log)"
+for _ in $(seq 60); do grep -q "Configured and activated all" "$LOG/${stamp}_bringup.log" || ! kill -0 "${pids[1]}" 2>/dev/null && break; sleep 2; done
+grep -q "Configured and activated all" "$LOG/${stamp}_bringup.log" || { echo "controllers not up, see the log"; exit 1; }
+sleep 5  # the robot settles on the box
+
+source ~/autobot_env
+python3 "$ROOT/twin/parallel.py" --sim-domain 30 --log "$LOG" "$@"

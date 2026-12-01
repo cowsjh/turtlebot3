@@ -32,9 +32,24 @@
      "topic": "/twin/robot_description",
      "framePrefix": "twin/",
      "displayMode": "auto",
-     "fallbackColor": "#4fc3f7",
+     "fallbackColor": "#1a59ff",
      "opacity": 0.4
+    },
+    "real": {
+     "layerId": "foxglove.Urdf",
+     "visible": true,
+     "label": "real",
+     "sourceType": "topic",
+     "topic": "/robot_description",
+     "framePrefix": "",
+     "displayMode": "auto",
+     "opacity": 1
     }
+   },
+   "transforms": {
+    "showLabel": false,
+    "axisScale": 0.15,
+    "labelSize": 0.02
    }
   },
   "Plot!arm": {

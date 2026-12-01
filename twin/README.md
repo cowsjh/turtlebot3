@@ -20,7 +20,9 @@ twin/
 ├── twin.rviz            RViz 설정: 실물·twin 모델, /scan · /twin/scan
 └── logs/                parallel.py CSV (git 제외)
 exts/turtlebot.shadow/   Shadow mode: Isaac 안에서 실물 /joint_states · /odom을 따라가는 Kit extension
-sim/run_isaac.py         --shadow, --lift (바퀴 띄움), --command-delay (Pi 경로 지연)
+twin/parallel_on_box.sh  상자 위 parallel 시험: sim 쪽(Isaac + bringup, domain 30)을 띄우고 parallel.py 실행
+sim/run_virtual.py       [scene] (기본 on_the_box), --shadow, --command-delay (Pi 경로 지연)
+sim/on_the_box.usda      상자 위 로봇 씬: 상자가 몸체만 받치고 바퀴는 떠 있음
 ```
 
 ROS domain 배치:
@@ -40,7 +42,7 @@ source ~/autobot_env
 ```
 
 ```bash
-~/IsaacSim_venv/bin/python sim/run_isaac.py --headless --shadow
+~/IsaacSim_venv/bin/python sim/run_virtual.py scene --headless --shadow
 ```
 
 - 가상 OpenCR 없이 `turtlebot.shadow`가 실물 관절 각도와 odom 위치를 physics 상태에 써 넣는다. 바퀴 각도는 ±π로 감아서 넣는다.
@@ -51,10 +53,35 @@ source ~/autobot_env
 
 ## Parallel mode
 
-터미널 셋. sim은 domain 30, localhost로 띄운다(실물 네트워크로 새지 않게).
+### 상자 위 시험 (실물 바퀴 띄움)
+
+Pi에서 실물 bringup을 먼저 띄운다. 터미널 1에서 sim 쪽(Isaac `on_the_box` + `mode:=virtual` bringup, domain 30, localhost)을 띄우고 `parallel.py`를 돌린다. Ctrl-C로 끝내면 요약이 나오고 sim도 같이 꺼진다. 로그는 `twin/logs/`.
 
 ```bash
-ROS_DOMAIN_ID=30 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ~/IsaacSim_venv/bin/python sim/run_isaac.py --headless --command-delay 0.025
+twin/parallel_on_box.sh
+```
+
+`parallel.py` 상태줄이 나오면 터미널 2에서 실물을 움직인다. 한 번에 하나씩 돌린다.
+
+```bash
+source ~/autobot_env && python3 measure/scripts/run.py wheel_full
+```
+
+```bash
+source ~/autobot_env && python3 measure/scripts/run.py arm
+```
+
+Foxglove·RViz는 터미널 3에서 (아래 "시각화").
+
+- 상자는 0.30 × 0.20 × 0.10 m. 폭 0.20 m가 양쪽 타이어 사이(0.27 m)보다 좁아 몸체와 뒤 캐스터만 받친다. 캐스터가 몸체 바닥보다 10 mm 낮아 앞쪽이 2.3° 숙인 채로 놓인다. 바퀴 아래 공간은 93 mm. 실물 상자 높이나 크기가 달라도 바퀴만 떠 있으면 결과는 같다.
+- 바퀴가 떠 있으면 실물 odom도 바퀴 회전만으로 계산되므로 base 속도·드리프트 비교가 그대로 의미 있다(두 쪽 모두 바퀴 odom).
+
+### 손으로 띄우기 (바닥 시험 등)
+
+터미널 셋. sim은 domain 30, localhost로 띄운다(실물 네트워크로 새지 않게). 바닥에서 주행하는 실물과 비교하려면 씬을 `scene`으로 바꾼다.
+
+```bash
+ROS_DOMAIN_ID=30 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ~/IsaacSim_venv/bin/python sim/run_virtual.py on_the_box --headless --command-delay 0.025
 ```
 
 ```bash
@@ -65,7 +92,6 @@ ROS_DOMAIN_ID=30 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ros2 launch turtlebot_b
 source ~/autobot_env && python3 twin/parallel.py
 ```
 
-- 실물 바퀴를 띄운 상태로 시험할 때는 sim에도 `--lift`를 붙인다.
 - `--command-delay 0.025`는 실물 bringup이 Pi에서 돌 때의 Wi-Fi·Pi 경로 지연이다. 이 값을 넣으면 sim 바퀴의 반 속도 도달 시간이 85–110 ms로 실물(87–106 ms)과 맞는다.
 - 시작하면 sim 팔·그리퍼를 실물 자세로 3초 동안 옮기고, sim 서보 profile을 기본값으로 돌린 뒤 중계를 시작한다.
 - 중계 (실물 → sim):
@@ -93,7 +119,7 @@ source ~/autobot_env && ros2 launch twin/view.launch.py
 ```
 
 - Foxglove: 앱에서 `ws://localhost:8765`로 연결하고, Layout → Import로 `twin/foxglove_layout.json`을 불러온다.
-  - 3D: 실물 로봇, twin 로봇(반투명 하늘색, frame prefix `twin/`), `/scan`, `/twin/scan`
+  - 3D: 실물 로봇, twin 로봇(반투명 파란색, frame prefix `twin/`), `/scan`, `/twin/scan`
   - plot: 팔 실물 vs twin, twin − 실물 팔 오차, 바퀴 속도 실물 vs twin, base 속도 오차와 10초 구간 드리프트
   - `/joint_states` 인덱스는 joint_state_broadcaster 순서: 0 gripper_left, 1 gripper_right, 2–5 joint1–4, 6–7 wheel_left/right.
 - RViz: `ros2 launch twin/view.launch.py rviz:=true`.
@@ -119,6 +145,15 @@ source ~/autobot_env && ros2 launch twin/view.launch.py
 | Parallel, 바퀴 (`2026-11-30_224805_wheel_full`, sim `--lift`) | 중계 정상. 1.82 rad/s 구간에서 실물 바퀴는 멈췄고(bag을 녹화할 때의 이전 plugin) sim은 돌았다. 그 차이가 바퀴 속도와 base 회전 오차로 바로 보였다 |
 | Shadow | 실물 odom·관절을 따라감, 메시지 지연 0–4 ms, `/twin/scan` 10 Hz |
 
+## 실물 상자 위 parallel (2026-12-01, `parallel_on_box.sh`)
+
+| 시험 | 결과 |
+| --- | --- |
+| `wheel_full` (수정 전, `111707`) | sim 바퀴가 step 뒤 수 초 동안 1–7 % 빨랐다(가상 OpenCR 바퀴 적분 항의 windup). 끝난 뒤 방향 3.2° 차이 |
+| `wheel_full` (수정 후, `121510`) | 정속 비 1.000–1.014, 지연 0 ms, 끝난 뒤 방향 0.37° · 위치 28 mm 차이(TF `base_footprint → twin/base_footprint`) |
+| `arm` (`121510`) | rms 0.37–0.46°, 최대 2.6–3.6°. sim이 60 ms 늦고(중계 경로), 맞추면 0.11–0.30°. sweep 오차는 올림·내림 대칭(지연만). 정지 뒤 joint2·3이 0.2–0.6° 더 처짐 |
+| LiDAR 정면 면 550 mm (줄자) | 실물 550.9–551.7 mm, sim 550.0 mm. 면 방향은 실물이 2.7° 더 돌아 있음(면 놓은 각도인지 LiDAR 장착 yaw인지 미구분) |
+
 ## 다른 사람들은 어떻게 하나 (조사)
 
 - **3단계 구분** (Kritzinger et al., 2018): Digital Model(연결 없음) → Digital Shadow(실물 → 가상 자동) → Digital Twin(양방향 자동).
@@ -139,7 +174,7 @@ source ~/autobot_env && ros2 launch twin/view.launch.py
 
 ## 다음 단계
 
-1. 실물 시험: Pi를 새 plugin으로 빌드 → bringup → parallel + `run.py wheel_full`·`arm`을 실물로. Foxglove 레이아웃을 앱에서 열어 확인.
+1. ~~실물 시험~~ (2026-12-01, 위 표). Foxglove 레이아웃 앱에서 확인함(실물 URDF layer 추가).
 2. 중계 지연 40–80 ms 줄이기 (근본): 명령을 내는 프로그램(teleop, VLA 정책)이 실물과 sim에 **동시에** publish하는 fan-out. reference를 받아 다시 보내는 중계보다 한 단계 짧다.
 3. 자동 재동기화 (Twin): base 구간 드리프트가 임계값을 넘거나 미로 안에서 sim이 다른 곳에 있으면 sim base를 실물 odom 위치로 옮기고, 옮긴 양을 모델 오차로 기록한다. 이때부터 양방향 twin이다.
 4. 실물 `/scan`이 반사 없음을 0으로 내는지 inf로 내는지 확인 (sim 드라이버는 0).
