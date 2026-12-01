@@ -1,4 +1,19 @@
-# waffle-rmx52 — 가상 봇
+# waffle-rmx52 — 가상 봇과 디지털 트윈
+
+waffle-rmx52는 TurtleBot3 Waffle Pi 차체에 OpenMANIPULATOR-X(RMX52) 팔, LDS-03 LiDAR, RealSense D435를 단 로봇이다. 이 저장소는 그 로봇의 Isaac Sim 가상 봇, 실물과 같은 ROS 2 스택, 실물과 가상 봇을 잇는 Shadow·Parallel mode, 실측 기록을 담는다.
+
+| 폴더 | 내용 |
+| --- | --- |
+| `model/` | URDF·SRDF와 메시. Isaac asset과 ROS가 같이 쓴다 |
+| `sim/` | Isaac 실행(`run_virtual.py`), 씬(`scene.usda` 바닥, `on_the_box.usda` 상자 위), asset 빌드(`build_robot.py`), 동작 점검(`checks/`) |
+| `exts/` | Isaac extension: `waffle.vopencr`(가상 OpenCR), `waffle.sensors`(LiDAR·D435), `waffle.shadow`(Shadow mode) |
+| `ros2_ws/src/` | ROS 2 패키지 `waffle_description`, `waffle_hardware`, `waffle_bringup` |
+| `twin/` | Shadow·Parallel mode, Foxglove·RViz 설정 ([twin/README.md](twin/README.md)) |
+| `measure/` | 실물 측정 스크립트와 측정값 기록 ([measure/README.md](measure/README.md)) |
+| `reports/` | 실물과 가상 봇 비교 보고서 |
+| `firmware/` | 실물 OpenCR 펌웨어 업로드 |
+
+ROBOTIS 원본 이름(펌웨어 `turtlebot3_ros2`, `turtlebot3_manipulation.ino`, 메시 `turtlebot3_waffle_pi`)은 그대로 두고, 이 저장소가 만든 것은 `waffle`로 시작한다.
 
 ```mermaid
 flowchart LR
@@ -25,7 +40,7 @@ flowchart LR
 ## 준비
 
 ```bash
-git lfs pull
+git clone https://github.com/cowsjh/virtual-waffle-rmx52.git waffle-rmx52 && cd waffle-rmx52 && git lfs pull
 ```
 
 ```bash
@@ -130,7 +145,7 @@ Isaac 가상 봇:
 ros2 launch waffle_bringup robot.launch.py mode:=virtual
 ```
 
-controller가 올라오면 팔이 5초 동안 stow로 간다(`stow:=false`면 그대로 둔다). bringup을 꺼도 서보 torque는 유지되고 바퀴만 멈춘다. torque는 12 V 스위치로 끈다. 가상 봇도 펌웨어가 서보 torque를 끄면 관절 drive가 풀려 팔이 처진다.
+controller가 올라오면 팔이 5초 동안 stow로 간다(`stow:=false`면 그대로 둔다). bringup을 꺼도 서보 torque는 유지되고 바퀴만 멈춘다. torque는 12 V 스위치로 끈다. 팔이 처진 자세에서 bringup해도 stow로 돌아오도록 URDF 관절 범위가 처진 자세를 포함한다(joint2 하한 -2.1, joint3 상한 1.55 rad). MoveIt은 원래 범위 안에서만 계획한다(`config/joint_limits.yaml`). 가상 봇도 펌웨어가 서보 torque를 끄면 관절 drive가 풀려 팔이 처진다.
 
 Isaac을 Stop → Play하면 로봇은 처음 자세로 돌아가지만 보드는 켜진 채로 남는다. 서보는 ros2_control이 마지막으로 보낸 목표로 profile 속도로 돌아가고, 바퀴 encoder 값과 `/clock`은 이어진다. bringup을 다시 띄울 필요는 없다.
 
@@ -220,11 +235,33 @@ ros2 topic echo /odom --field twist.twist.linear.x
 ros2 action send_goal /arm_controller/follow_joint_trajectory control_msgs/action/FollowJointTrajectory "{trajectory: {joint_names: [joint1, joint2, joint3, joint4], points: [{positions: [0.5, -1.0, 0.8, 0.3], time_from_start: {sec: 2}}]}}"
 ```
 
-그리퍼 (m, 0.015 = 열림):
+그리퍼 (m, 손가락 하나의 위치: -0.0063 닫힘 끝, 0.0229 열림):
 
 ```bash
-ros2 action send_goal /gripper_controller/follow_joint_trajectory control_msgs/action/FollowJointTrajectory "{trajectory: {joint_names: [gripper_left_joint], points: [{positions: [0.015], time_from_start: {sec: 1}}]}}"
+ros2 action send_goal /gripper_controller/follow_joint_trajectory control_msgs/action/FollowJointTrajectory "{trajectory: {joint_names: [gripper_left_joint], points: [{positions: [0.0229], time_from_start: {sec: 1}}]}}"
 ```
+
+## 실물 로봇 (Pi)
+
+Pi(`pa09`)에서 bringup을 돌리고, PC는 같은 domain으로 붙는다(`~/autobot_env`: Fast DDS, domain 8, Pi를 static peer로).
+
+Pi 처음 설치:
+
+```bash
+git clone https://github.com/cowsjh/virtual-waffle-rmx52.git ~/waffle-rmx52 && cd ~/waffle-rmx52/ros2_ws && source /opt/ros/lyrical/setup.bash && colcon build
+```
+
+갱신 (패키지 이름이 바뀐 뒤에는 `build install log`를 지우고 빌드한다):
+
+```bash
+cd ~/waffle-rmx52 && git pull && cd ros2_ws && source /opt/ros/lyrical/setup.bash && colcon build
+```
+
+```bash
+source ~/waffle-rmx52/ros2_ws/install/setup.bash && ros2 launch waffle_bringup robot.launch.py
+```
+
+실물과 가상 봇을 같은 명령으로 나란히 돌려 비교하려면 [twin/README.md](twin/README.md)의 Parallel mode(`twin/parallel_on_box.sh`)를 쓴다. 실물 topic은 Wi-Fi를 건너서 수백 ms씩 몰려 올 수 있다(twin/README.md "Wi-Fi").
 
 ## 그 밖의 실행
 
@@ -247,6 +284,13 @@ sim 동작 점검 (headless, ROS 스택 없이 가상 OpenCR에 직접 붙는다
 | `sim/checks/board.py` | Stop → Play 뒤 목표 자세와 바퀴 encoder 유지, torque off/on |
 | `sim/checks/grasp.py` | 3 cm 큐브를 잡아 50 mm 들고 5초 유지 (`CUBE_FRICTION=`) |
 | `sim/checks/wheels.py` | 팔을 움직일 때 제자리 유지, 0.1 m/s 응답과 3초 주행 거리 (`LIFT=1`: 바퀴 띄움) |
+| `sim/checks/arm_hold.py` | stow와 수평 자세를 위·아래에서 접근해 유지할 때 관절 오차와 전류 |
+
+Parallel mode의 stamp 정렬 테스트 (ROS만 있으면 된다):
+
+```bash
+(cd twin && python3 test_parallel_align.py)
+```
 
 펌웨어 계약 테스트:
 
@@ -280,5 +324,6 @@ IMU_ACC_BIAS="262 -144 1058" firmware/flash.sh /dev/ttyACM0
 
 ## 실측과 sim 보정
 
-- `measure/`: 실물에서 잰 값과 반영 위치, 측정 스크립트(`run.py`, `analyze.py`). [measure/README.md](measure/README.md)
-- `reports/`: 실물과 가상 봇 비교 보고서. 팔 보정은 [reports/2026-11-29 sim arm calibration.md](reports/2026-11-29%20sim%20arm%20calibration.md)
+- `measure/`: 실물에서 잰 값과 반영 위치. `measure/scripts/run.py`가 rosbag을 녹화하며 정해진 동작을 돌리고(`arm`, `wheel`, `wheel_full`, `stiction`, `drive`, `gripper`, `weight` 추로 관절 강성, `spin` 제자리 회전으로 바퀴 간격), `analyze.py`, `wheel_full.py`, `weight.py`, `spin.py`가 분석한다. `--twin`을 붙이면 같은 명령이 Parallel mode의 가상 봇에도 간다. [measure/README.md](measure/README.md)
+- `reports/`: 실물과 가상 봇 비교 보고서. 팔 보정은 [reports/2026-11-29 sim arm calibration.md](reports/2026-11-29%20sim%20arm%20calibration.md), 기어 마찰은 [reports/2026-11-30 arm gear friction.md](reports/2026-11-30%20arm%20gear%20friction.md)
+- `twin/`: 실물과 가상 봇을 실시간으로 비교한 결과(바퀴·팔·텔레옵·LiDAR). [twin/README.md](twin/README.md)
