@@ -2,7 +2,7 @@
 <package format="3">
   <name>waffle_bringup</name>
   <version>0.1.0</version>
-  <description>Bringup of the TurtleBot3 Waffle Pi + OpenMANIPULATOR-X: ros2_control controllers, LiDAR and D435 drivers, MoveIt move_group.</description>
+  <description>Bringup of waffle-rmx52 (TurtleBot3 Waffle Pi + OpenMANIPULATOR-X / RMX52): ros2_control controllers, LiDAR and D435 drivers, MoveIt move_group.</description>
   <maintainer email="ef70024@gmail.com">sjh</maintainer>
   <license>Apache-2.0</license>
   <buildtool_depend>ament_cmake</buildtool_depend>

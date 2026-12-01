@@ -1,4 +1,4 @@
-"""Standalone Isaac probe of PhysX joint friction on the turtlebot arm (no ROS, no virtual OpenCR).
+"""Standalone Isaac probe of PhysX joint friction on the waffle-rmx52 arm (no ROS, no virtual OpenCR).
 Per friction case: arm to stow, hold (drive effort at rest), then for joint2 and joint3 a 0.01 rad/s creep up and down
 from rest; breakaway = drive effort when the joint has moved 2 ticks. Effort = kp (target - q) - kd qd, the same
 formula the virtual OpenCR reports as current.
