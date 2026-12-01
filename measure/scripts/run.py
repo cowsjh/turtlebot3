@@ -9,10 +9,12 @@ segments, so analyze.py can compute several items of measure/README.md from the 
     add --tape-only to drive for just the tape and spin parts
     python3 measure/scripts/run.py gripper  # nothing between the fingers, a caliper at hand (asks for six gaps)
     python3 measure/scripts/run.py wheel_full  # wheels off the floor (about 2.5 min)
+    python3 measure/scripts/run.py weight   # a known weight (90-200 g) at hand, arm clear (about 2 min; asks for the
+                                            # grams, then to hang and remove it; run it in a terminal)
     add --sim-time against the Isaac virtual robot (mode:=virtual runs on its /clock): segments, holds and the bag
     then use sim time, so the run means the same however fast Isaac goes. --no-camera leaves camera_info out.
-    add --twin in parallel mode: every command goes to the sim robot too (twin/fanout.py, domain 30), at the same
-    time as to the real one; start twin/parallel.py with --fanout then (twin/parallel_on_box.sh does).
+    add --twin in parallel mode: the arm and gripper action goals go to the sim robot too (twin/fanout.py, domain 30),
+    at the same time as to the real one; twin/parallel.py --fanout relays the topics (twin/parallel_on_box.sh).
 Output: measure/bags/<yyyy-mm-dd_HHMMSS>_<arm|wheel>/ (the bag plus segments.json, the time window of each segment).
 
 Segments, in order:
@@ -30,6 +32,9 @@ Segments, in order:
             spin    two turns in place at 0.5 rad/s, then how far off the start heading (deg, + = ccw): wheel separation
     wheel_full wcmd cmd_vel profiles at 50 Hz: linear and angular steps (slow to the 0.26 m/s / 1.82 rad/s caps,
                     and back), ramps, a reversal, sines at 0.5 and 2 Hz, 30 s at 0.1 m/s: wheel tracking
+    weight  weight  link4-5 level forward (WEIGHT_POSE), reached from below (lift: against gravity) and from above
+                    (back), WEIGHT_CYCLES times each, without and then with the weight at the gripper: the servo
+                    stiffness and torque per ampere (measure/scripts/weight.py)
     gripper grip    the gripper at six joint positions from open to closed, then the gap between the finger pads on a
                     caliper (mm): finger travel per servo angle
 """
@@ -84,6 +89,9 @@ WHEEL_PROFILES = (  # (name, linear or angular, duration s, f(t) -> value)
     ('sine lin 2 Hz', 'lin', 4.0, lambda t: 0.1 * math.sin(4 * math.pi * t) if t < 3 else 0.0),
     ('long lin 0.10', 'lin', 31.5, lambda t: 0.1 if t < 30 else 0.0),
 )
+WEIGHT_POSE = [0.0, 0.0, 0.0, 0.0]  # link3 up, link4-5 level forward: gravity loads joint2-4, all toward +
+WEIGHT_SIDE = 0.1  # rad: the start offset of each approach on joint2-4 (+ = the gravity side, so moving back lifts)
+WEIGHT_CYCLES = 3
 GRIPPER_STEPS = (0.0229, 0.020, 0.015, 0.010, 0.005, 0.0, -0.0063)  # gripper_left_joint, m (URDF range)
 ACTIONS = ('/arm_controller/follow_joint_trajectory', '/gripper_controller/follow_joint_trajectory')
 TOPICS = ['/joint_states', '/arm_controller/controller_state', '/imu', '/odom', '/cmd_vel',
@@ -182,8 +190,6 @@ class Run:
         """Profile Acceleration / Velocity of joint1-4 (0 = none, -1 = the bringup's values)."""
         msg = Float64MultiArray(data=[float(acceleration), float(velocity)])
         self.profile.publish(msg)
-        if self.twin:
-            self.twin.publish(Float64MultiArray, '/profile_controller/commands', msg)
         self.hold(0.3)
 
     def raw_step(self, name):
@@ -261,7 +267,7 @@ class Run:
                         msg = TwistStamped()
                         msg.header.stamp = self.node.get_clock().now().to_msg()
                         msg.twist.linear.x, msg.twist.angular.z = value * linear, value * angular
-                        self.publish_cmd(msg)
+                        self.cmd_vel.publish(msg)
                         rclpy.spin_once(self.node, timeout_sec=0.05)
 
 
@@ -269,12 +275,7 @@ class Run:
         msg = TwistStamped()
         msg.header.stamp = self.node.get_clock().now().to_msg()
         msg.twist.linear.x, msg.twist.angular.z = linear, angular
-        self.publish_cmd(msg)
-
-    def publish_cmd(self, msg):
         self.cmd_vel.publish(msg)
-        if self.twin:
-            self.twin.publish(TwistStamped, '/cmd_vel', msg)
 
     def odom_from(self, p0, kind):
         """Distance along the start heading (m) or heading change (rad), unwrapped by the caller for turns."""
@@ -348,6 +349,23 @@ class Run:
                     self.send(f(t), 0.0) if kind == 'lin' else self.send(0.0, f(t))
                     rclpy.spin_once(self.node, timeout_sec=0.02)
 
+    def weight(self):
+        self.to(WEIGHT_POSE, 4.0)  # first, so the pose shows before the questions
+        grams = self.ask('weight to hang (g, Enter skips; weight.py needs it): ')
+        for load in ('none', 'weight'):
+            self.to(WEIGHT_POSE, 4.0)
+            self.ask('hang the weight at the gripper tip, then Enter: ' if load == 'weight' else
+                     'nothing on the gripper? Enter: ', number=False)
+            for _ in range(WEIGHT_CYCLES):
+                for approach, side in (('lift', 1.0), ('back', -1.0)):
+                    self.to([q + side * WEIGHT_SIDE * (i > 0) for i, q in enumerate(WEIGHT_POSE)], 1.5)
+                    self.hold(0.5)
+                    with self.segment('weight', target=WEIGHT_POSE, load=load, approach=approach, weight_g=grams):
+                        self.to(WEIGHT_POSE, 1.5)
+                        self.hold(3.0)
+        self.ask('remove the weight, then Enter: ', number=False)
+        self.to(STOW, 5.0)
+
     def gripper(self):
         for target in GRIPPER_STEPS:
             with self.segment('grip', target=target) as info:
@@ -364,7 +382,7 @@ def main():
     no_camera, sim_time, tape_only = '--no-camera' in args, '--sim-time' in args, '--tape-only' in args
     fanout = '--twin' in args
     args = [a for a in args if a not in ('--no-camera', '--sim-time', '--tape-only', '--twin')]
-    if args not in (['arm'], ['wheel'], ['stiction'], ['drive'], ['gripper'], ['wheel_full']):
+    if args not in (['arm'], ['wheel'], ['stiction'], ['drive'], ['gripper'], ['wheel_full'], ['weight']):
         sys.exit(__doc__)
     mode = args[0]
     topics = [t for t in TOPICS if not (no_camera and t.startswith('/camera'))]
@@ -413,6 +431,8 @@ def main():
             run.drive(moves=not tape_only)
         elif mode == 'gripper':
             run.gripper()
+        elif mode == 'weight':
+            run.weight()
         elif mode == 'wheel_full':
             run.still(3.0, arm=False)
             run.wheel_full()

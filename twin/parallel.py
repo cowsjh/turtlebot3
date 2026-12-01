@@ -46,7 +46,7 @@ from pathlib import Path
 
 import numpy as np
 import rclpy
-from builtin_interfaces.msg import Duration
+from builtin_interfaces.msg import Duration, Time
 from control_msgs.msg import JointTrajectoryControllerState
 from geometry_msgs.msg import TransformStamped, TwistStamped
 from nav_msgs.msg import Odometry
@@ -186,19 +186,24 @@ def node_in(domain, name, sim_time=False):
 class Relay:
     """Real -> sim commands, off until on.set()."""
 
-    def __init__(self, real_n, sim_n, arm, relay=True):
+    def __init__(self, real_n, sim_n, arm, fanout=False):
         self.sim_n, self.arm, self.on = sim_n, arm, threading.Event()
         self.counts = {'cmd_vel': 0, 'arm': 0, 'gripper': 0, 'profile': 0}
         self.cmd = sim_n.create_publisher(TwistStamped, '/cmd_vel', 10)
         self.traj = {c: sim_n.create_publisher(JointTrajectory, f'/{c}_controller/joint_trajectory', 10) for c in ('arm', 'gripper')}
         self.profile = sim_n.create_publisher(Float64MultiArray, '/profile_controller/commands', 10)
-        if not relay:  # --fanout: the commanders send to the sim themselves (twin/fanout.py)
-            return
+        # Topics are the original commands whoever publishes them (run.py, teleop): relayed as they are. Action goals
+        # cannot be seen from outside: with --fanout their sender sends them to the sim too (twin/fanout.py), without
+        # it the real arm's reference is relayed instead, one hop later.
         real_n.create_subscription(TwistStamped, '/cmd_vel', self.on_cmd, 10)
         real_n.create_subscription(Float64MultiArray, '/profile_controller/commands', self.on_profile, 10)
         for c in ('arm', 'gripper'):
-            real_n.create_subscription(JointTrajectoryControllerState, f'/{c}_controller/controller_state',
-                                       lambda m, c=c: self.on_reference(c, m), 10)
+            if fanout:
+                real_n.create_subscription(JointTrajectory, f'/{c}_controller/joint_trajectory',
+                                           lambda m, c=c: self.on_trajectory(c, m), 10)
+            else:
+                real_n.create_subscription(JointTrajectoryControllerState, f'/{c}_controller/controller_state',
+                                           lambda m, c=c: self.on_reference(c, m), 10)
 
     def on_cmd(self, m):
         if self.on.is_set():
@@ -210,6 +215,12 @@ class Relay:
         if self.on.is_set():
             self.profile.publish(m)
             self.counts['profile'] += 1
+
+    def on_trajectory(self, controller, m):
+        if self.on.is_set() and self.arm:
+            m.header.stamp = Time()  # a stamp means "start then" on the receiver's clock: the sim's is another one
+            self.traj[controller].publish(m)
+            self.counts[controller] += 1
 
     def on_reference(self, controller, m):
         if self.on.is_set() and self.arm and len(m.reference.positions):
@@ -292,14 +303,15 @@ def main():
     ap.add_argument('--log', type=Path, default=Path(__file__).resolve().parent / 'logs')
     ap.add_argument('--no-arm', action='store_true', help='relay /cmd_vel only (the arms keep their own commands)')
     ap.add_argument('--fanout', action='store_true',
-                    help='relay nothing: the commanders send to the sim too (twin/fanout.py, run.py --twin)')
+                    help='relay the original commands: topics (cmd_vel, joint_trajectory: teleop) as they are, '
+                         'action goals by their sender (twin/fanout.py, run.py --twin), not the real reference')
     args = ap.parse_args()
     if args.real_domain == args.sim_domain:
         raise SystemExit('the real and the sim robot need different ROS domains')
     real_n = node_in(args.real_domain, 'twin_parallel_real')
     sim_n = node_in(args.sim_domain, 'twin_parallel_sim', sim_time=True)
     real, sim = Side(real_n), Side(sim_n)
-    relay, view = Relay(real_n, sim_n, not args.no_arm, relay=not args.fanout), TwinView(real_n)
+    relay, view = Relay(real_n, sim_n, not args.no_arm, fanout=args.fanout), TwinView(real_n)
     sim.forward = lambda m: view.on_sim_joints(m, sim)
 
     try:

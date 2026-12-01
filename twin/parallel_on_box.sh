@@ -2,12 +2,14 @@
 # Parallel-mode test with the real robot on a box (wheels off the floor). Runs the sim side on this PC: Isaac
 # (sim/on_the_box.usda, headless, Pi link delay) and robot.launch.py mode:=virtual on domain 30, localhost only; then
 # twin/parallel.py in the foreground. Ctrl-C ends parallel.py (summary printed, CSV in twin/logs/) and stops the sim.
-# Fan-out by default (parallel.py --fanout): the commander sends each command to both robots. The real bringup must be
-# up on the Pi first. In a second terminal (source ~/autobot_env), drive both robots:
+# Fan-out by default (parallel.py --fanout): the sim gets the original commands, topics relayed as they are (cmd_vel,
+# the leader-arm teleop's joint_trajectory), action goals sent by their commander. The real bringup must be up on the
+# Pi first. In a second terminal (source ~/autobot_env), drive both robots:
 #   python3 measure/scripts/run.py wheel_full --twin   # about 2.5 min
 #   python3 measure/scripts/run.py arm --twin          # about 5 min, arm clear of anything
-# --relay instead, for a commander without fan-out (MoveIt, teleop): parallel.py relays the real commands and
-# reference, 40-80 ms late on the arm.
+#   or the leader-arm teleop (rmx52-IL teleop.py) as usual
+# --relay instead, for action goals from a commander without fan-out (MoveIt): parallel.py relays the real arm's
+# reference, 40-80 ms late.
 # Optional third terminal for Foxglove / RViz: source ~/autobot_env && ros2 launch twin/view.launch.py
 # usage: twin/parallel_on_box.sh [--relay] [extra parallel.py args, e.g. --no-arm]
 ROOT=$(cd "$(dirname "$0")/.." && pwd)

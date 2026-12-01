@@ -61,14 +61,24 @@ Pi에서 실물 bringup을 먼저 띄운다. 터미널 1에서 sim 쪽(Isaac `on
 twin/parallel_on_box.sh
 ```
 
-`parallel.py` 상태줄이 나오면 터미널 2에서 실물을 움직인다. 한 번에 하나씩 돌린다.
+`relaying and comparing`이 나오면 터미널 2에서 실물을 움직인다. 한 번에 하나씩 돌린다. `run.py`에는 `--twin`을 붙인다(아래 "명령 전달").
 
 ```bash
-source ~/autobot_env && python3 measure/scripts/run.py wheel_full
+source ~/autobot_env && python3 measure/scripts/run.py wheel_full --twin
 ```
 
 ```bash
-source ~/autobot_env && python3 measure/scripts/run.py arm
+source ~/autobot_env && python3 measure/scripts/run.py arm --twin
+```
+
+리더암 텔레옵(`/home/sjh/rmx52-IL`)은 그대로 돌린다. `~/autobot_env`가 작업 폴더를 바꾸므로 source 다음에 `cd`한다. 서보 SDK는 그 레포의 `.venv`에 있다.
+
+```bash
+source ~/autobot_env && cd /home/sjh/rmx52-IL && .venv/bin/python leader_real.py
+```
+
+```bash
+source ~/autobot_env && cd /home/sjh/rmx52-IL && .venv/bin/python teleop.py [--record]
 ```
 
 Foxglove·RViz는 터미널 3에서 (아래 "시각화").
@@ -94,14 +104,14 @@ source ~/autobot_env && python3 twin/parallel.py
 
 - `--command-delay 0.025`는 실물 bringup이 Pi에서 돌 때의 Wi-Fi·Pi 경로 지연이다. 이 값을 넣으면 sim 바퀴의 반 속도 도달 시간이 85–110 ms로 실물(87–106 ms)과 맞는다.
 - 시작하면 sim 팔·그리퍼를 실물 자세로 3초 동안 옮기고, sim 서보 profile을 기본값으로 돌린 뒤 중계를 시작한다.
-- 중계 (실물 → sim):
-  - `/cmd_vel`: sim 시계로 stamp를 다시 찍는다(diff_drive_controller가 명령 나이를 본다).
-  - 팔·그리퍼: 실물 JTC의 `controller_state` reference를 위치만, 한 제어 주기(10 ms) 앞의 one-point 궤적으로 보낸다. MoveIt, `run.py`, teleop 무엇으로 움직여도 같다.
-  - `/profile_controller/commands`: 서보 profile (raw step이 끈다).
+- 명령 전달 (실물 → sim). sim은 실물이 처리한 결과가 아니라 **원래 명령**을 받는다(fan-out, `parallel_on_box.sh` 기본 = `parallel.py --fanout`):
+  - topic 명령은 누가 보내든 밖에서 보이므로 `parallel.py`가 그대로 넘긴다: `/cmd_vel`(sim 시계로 stamp를 다시 찍음, diff_drive_controller가 명령 나이를 본다), `/profile_controller/commands`, 텔레옵의 `/arm_controller/joint_trajectory`·`/gripper_controller/joint_trajectory`(stamp를 지움: stamp는 받는 쪽 시계의 시작 시각이라).
+  - action goal은 밖에서 안 보인다. 보내는 쪽이 sim에도 보낸다: `twin/fanout.py`의 `Twin.send_goal`, `run.py --twin`. `--twin`을 빼면 sim 팔이 안 움직인다.
+  - `--relay`(fan-out 없이): 실물 JTC의 `controller_state` reference를 위치만 한 제어 주기 앞 one-point 궤적으로 넘긴다. MoveIt처럼 고칠 수 없는 action 명령원용. reference가 Wi-Fi를 한 번 더 건너고 one-point 궤적 주기와 `--command-delay`가 겹쳐 40–80 ms 늦다.
 - 비교 (20 ms마다, 0.6초 전 같은 측정 시각의 두 로봇 값): 메시지 header stamp로 시각을 맞추고 그 사이를 보간한다. 실물 메시지가 Wi-Fi에서 묶였다 한꺼번에 와도(최대 0.3–0.4 s) 같은 순간끼리 비교한다. 시계 차이는 각 쪽의 최근 5초 `도착 − stamp` 최솟값으로 잡는다(`test_parallel_align.py`).
   - 오차가 쌓이지 않는 값: 팔 관절, 그리퍼, 바퀴 속도, base 속도(odom twist).
   - 오차가 쌓이는 값: base 위치. odom은 속도를 적분해서 작은 차이도 계속 커진다. 그래서 10초 구간마다 기준점을 다시 잡고, 구간마다 벌어진 거리·각도로 잰다.
-  - 한쪽이 0.5 s 넘게 끊기면 비교를 멈추고 "lost"로 센다. sim의 실시간 배율도 잰다(0.95 미만이면 경고).
+  - 한 시각에 한쪽 데이터가 없으면(메시지 손실, stamp 간격 0.1 s 초과) 그 시각은 건너뛰고 "lost"로 센다. sim의 실시간 배율도 잰다(0.95 미만이면 경고).
 - 출력:
   - 1초마다 상태줄
   - `twin/logs/<시각>_parallel.csv` (20 ms마다 실물·sim 값)
@@ -152,7 +162,17 @@ source ~/autobot_env && ros2 launch twin/view.launch.py
 | `wheel_full` (수정 전, `111707`) | sim 바퀴가 step 뒤 수 초 동안 1–7 % 빨랐다(가상 OpenCR 바퀴 적분 항의 windup). 끝난 뒤 방향 3.2° 차이 |
 | `wheel_full` (수정 후, `121510`) | 정속 비 1.000–1.014, 지연 0 ms, 끝난 뒤 방향 0.37° · 위치 28 mm 차이(TF `base_footprint → twin/base_footprint`) |
 | `arm` (`121510`) | rms 0.37–0.46°, 최대 2.6–3.6°. sim이 60 ms 늦고(중계 경로), 맞추면 0.11–0.30°. sweep 오차는 올림·내림 대칭(지연만). 정지 뒤 joint2·3이 0.2–0.6° 더 처짐 |
+| `arm --twin` (fan-out + stamp 비교, `162001`) | step 지연 0–20 ms, step rms 0.18–0.58°(지연 보정 0.11–0.49°), sweep 0.2 rad/s ±0.02–0.23°, 0.5 rad/s ±0.24–0.70°. joint1 0.5 rad/s sweep 하나만 ±5.4°(실물 goal이 Wi-Fi에서 약 190 ms 늦게 도착, sim이 앞섬) |
+| 리더암 텔레옵 (fan-out, `171111`) | 팔이 100–154° 움직이는 동안 rms 0.14–0.47°, 지연 0–20 ms. 그리퍼는 물체를 잡아 실물만 멈춤(최대 10 mm, sim에 물체 없음) |
+| 리더암 텔레옵 + `--record` (`171816`) | rms 5.65°, 최대 27°: sim이 320 ms 앞섬(실물 명령이 Wi-Fi에서 늦음, 녹화가 Wi-Fi를 더 씀). 맞춰도 2.68°(지연이 들쭉날쭉). 멈춰 있을 때는 0.4° 이내 |
 | LiDAR 정면 면 550 mm (줄자) | 실물 550.9–551.7 mm, sim 550.0 mm. 면 방향은 실물이 2.7° 더 돌아 있음(면 놓은 각도인지 LiDAR 장착 yaw인지 미구분) |
+
+### Wi-Fi
+
+실물 topic과 명령은 Wi-Fi를 건넌다(Pi `pa09`, domain 8). 2026-12-01에 PC에서 잰 실물 `/joint_states`는 84 Hz(100 Hz 중), 도착 간격 최대 342 ms, stamp→도착 p99 413 ms, ping 평균 39–1072 ms로 시간대마다 달랐다. 녹화 bag에서는 `/joint_states` 66 Hz, 압축 영상 5 Hz(30 Hz 중)만 남았다.
+
+- 비교는 stamp 기준이라 도착 지연에 영향을 받지 않는다. 명령 도착 지연은 그대로 실물·sim 차이로 보인다(sim이 앞섬).
+- 대책 후보: Pi Wi-Fi 절전 끄기(`iw dev wlan0 get power_save`), 5 GHz 연결, 학습용 bag은 Pi에서 녹화, 상자 위 시험은 유선.
 
 ## 다른 사람들은 어떻게 하나 (조사)
 
@@ -175,6 +195,6 @@ source ~/autobot_env && ros2 launch twin/view.launch.py
 ## 다음 단계
 
 1. ~~실물 시험~~ (2026-12-01, 위 표). Foxglove 레이아웃 앱에서 확인함(실물 URDF layer 추가).
-2. 중계 지연 40–80 ms 줄이기 (근본): 명령을 내는 프로그램(teleop, VLA 정책)이 실물과 sim에 **동시에** publish하는 fan-out. reference를 받아 다시 보내는 중계보다 한 단계 짧다.
+2. ~~중계 지연 줄이기~~ (2026-12-01, fan-out: `run.py --twin`, 텔레옵 topic 중계). 남은 것: Wi-Fi 명령 지연(위 "Wi-Fi"), 요약의 지연 추정이 sim이 앞선 경우도 찾게 하기.
 3. 자동 재동기화 (Twin): base 구간 드리프트가 임계값을 넘거나 미로 안에서 sim이 다른 곳에 있으면 sim base를 실물 odom 위치로 옮기고, 옮긴 양을 모델 오차로 기록한다. 이때부터 양방향 twin이다.
 4. 실물 `/scan`이 반사 없음을 0으로 내는지 inf로 내는지 확인 (sim 드라이버는 0).

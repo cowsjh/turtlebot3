@@ -5,12 +5,11 @@ command crosses is what run_virtual.py --command-delay stands for.
 
     twin = Twin()                                    # the sim's domain (parallel.py's --sim-domain default)
     twin.send_goal(FollowJointTrajectory, '/arm_controller/follow_joint_trajectory', goal)
-    twin.publish(TwistStamped, '/cmd_vel', msg)      # header.stamp restamped on the sim's clock
     twin.stop()
 
-measure/scripts/run.py --twin uses it; start parallel.py with --fanout then, so it does not relay the same commands.
+Only action goals: they cannot be seen from outside. Topic commands (cmd_vel, joint_trajectory from teleop) are
+original commands parallel.py --fanout relays as they are. measure/scripts/run.py --twin uses it.
 """
-import copy
 import threading
 import time
 
@@ -47,14 +46,6 @@ class Twin:
             if not self.clients[name].wait_for_server(timeout_sec=10.0):
                 raise RuntimeError(f'no {name} on the sim')
         self.clients[name].send_goal_async(goal)
-
-    def publish(self, msg_type, topic, msg):
-        if topic not in self.pubs:
-            self.pubs[topic] = self.node.create_publisher(msg_type, topic, 10)
-        if hasattr(msg, 'header'):  # e.g. diff_drive_controller drops a cmd_vel older than its timeout
-            msg = copy.deepcopy(msg)
-            msg.header.stamp = self.node.get_clock().now().to_msg()
-        self.pubs[topic].publish(msg)
 
     def stop(self):
         self.executor.shutdown()
