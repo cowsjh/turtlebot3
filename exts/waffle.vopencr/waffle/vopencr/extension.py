@@ -51,10 +51,14 @@ WHEEL_MAX_EFFORT = 3.0  # Nm, the drive's cap (XM430-W210 stall)
 # arXiv 2410.08650) and scales with the gravity load: when gravity back-drives the joint the gears hold 0.73-1.0 x the
 # gravity torque at rest and ~0.48 x while moving; when the servo lifts there is little (0.17 x at rest, 0.04 x moving;
 # means over joint2-4). From the real creeps and sweeps (Present Current x Kt 1.78) against the URDF gravity with the
-# moved link5 COM (reports/2026-11-30 arm gear friction.md). (static, sliding) x |gravity torque|, plus a constant
-# (joint1 has no load):
-ARM_FRICTION_BACK = (0.85, 0.48)
-ARM_FRICTION_LIFT = (0.17, 0.04)
+# moved link5 COM (reports/2026-11-30 arm gear friction.md). With the wrist D435 (+81 g) the static friction turned
+# more symmetric: lift 0.38-0.61 x, back-drive 0.69-0.77 x (creeps 2026-12-02, the same with the USB cable held up, so
+# it is the load, not the cable); sliding (sweeps at 0.2 / 0.5 rad/s) lift 0.13-0.15 x (0.04-0.13 before), back-drive
+# 0.38-0.59 x (unchanged). The stow sag when lifting in ends where the drive meets the sliding limit, so the lift
+# sliding value sets it (real 2.06-2.28 deg).
+# (static, sliding) x |gravity torque|, plus a constant (joint1 has no load):
+ARM_FRICTION_BACK = (0.75, 0.48)
+ARM_FRICTION_LIFT = (0.4, 0.14)
 ARM_FRICTION_C = (0.015, 0.01)  # Nm
 ARM_STICK_VEL = 0.01  # rad/s: a slipping joint slower than this sticks again
 # The stick spring: stiff against the servo's 18.9 Nm/rad (0.1 deg at the limit) and inside the explicit-step limits of
