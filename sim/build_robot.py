@@ -128,7 +128,8 @@ IMU_NOISE = {'noise:gyro_std_dps': ('Float', 0.015 * 51 ** 0.5), 'noise:accel_st
 LOOKS = {'light_black': ((0.02, 0.02, 0.022), 0.0, 0.55), 'rmx_servo': ((0.02, 0.02, 0.022), 0.0, 0.55),
          'rmx_frame': ((0.02, 0.02, 0.022), 0.0, 0.55), 'rmx_printed': ((0.02, 0.02, 0.022), 0.0, 0.55),
          'rmx_pad': ((0.015, 0.015, 0.015), 0.0, 0.9), 'rubber_black': ((0.015, 0.015, 0.015), 0.0, 0.9),
-         'steel': ((0.85, 0.85, 0.86), 1.0, 0.15),  # also the screws: their instance material reuses steel
+         # steel and rmx_screw share one colour, so the asset transformer keeps one material for both (whichever it meets first)
+         'steel': ((0.85, 0.85, 0.86), 1.0, 0.15), 'rmx_screw': ((0.85, 0.85, 0.86), 1.0, 0.15),
          'aluminum': ((0.72, 0.73, 0.75), 1.0, 0.45), 'mount_white': ((0.75, 0.75, 0.71), 0.0, 0.5)}
 
 from isaacsim import SimulationApp  # noqa: E402
@@ -137,33 +138,37 @@ from isaacsim.asset.importer.urdf import URDFImporter, URDFImporterConfig  # noq
 from pxr import Gf, PhysxSchema, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade  # noqa: E402
 
 
-def frame_pose(frame, body='base_footprint'):
-    """Pose of a URDF frame in the body its fixed-joint chain merges into (row-vector Gf matrix)."""
+def frame_pose(frame):
+    """Body a URDF frame's fixed-joint chain merges into, and the frame's pose in it (row-vector Gf matrix)."""
     joints = {j.find('child').get('link'): j for j in ET.parse(URDF).findall('joint')}
     m = Gf.Matrix4d(1)
-    while frame != body:
-        j = joints[frame]
-        assert j.get('type') == 'fixed', f'{frame} does not merge into {body}'
-        o = j.find('origin')
+    while frame in joints and joints[frame].get('type') == 'fixed':
+        o = joints[frame].find('origin')
         r, p, y = [math.degrees(float(v)) for v in (o.get('rpy', '0 0 0') if o is not None else '0 0 0').split()]
         t = Gf.Matrix4d(1).SetRotate(Gf.Rotation(Gf.Vec3d.XAxis(), r) * Gf.Rotation(Gf.Vec3d.YAxis(), p)
                                      * Gf.Rotation(Gf.Vec3d.ZAxis(), y))
         t.SetTranslateOnly(Gf.Vec3d(*[float(v) for v in (o.get('xyz', '0 0 0') if o is not None else '0 0 0').split()]))
-        m, frame = m * t, j.find('parent').get('link')
-    return m
+        m, frame = m * t, joints[frame].find('parent').get('link')
+    return frame, m
 
 
 def write_sensors(path):
     st = Usd.Stage.CreateNew(str(path))
     st.GetRootLayer().documentation = 'waffle-rmx52 sensors, built by sim/build_robot.py (frames named as in the URDF / TF)'
-    body = f'{ROOT}/Geometry/base_footprint'
+    # body prim path per link name in the importer's hierarchy (the D435 sits on link5, the rest on base_footprint)
+    hierarchy = Usd.Stage.Open(str(path.parent / 'base.usda'))
+    bodies = {p.GetName(): p.GetPath() for p in hierarchy.Traverse() if p.GetPath().HasPrefix(Sdf.Path(f'{ROOT}/Geometry'))}
     UsdGeom.SetStageUpAxis(st, UsdGeom.Tokens.z)
     UsdGeom.SetStageMetersPerUnit(st, 1.0)
     st.SetDefaultPrim(st.OverridePrim(ROOT))
 
+    used = set()
+
     def frame(name):
-        xf = UsdGeom.Xform.Define(st, f'{body}/{name}')
-        xf.AddTransformOp().Set(frame_pose(name))
+        body, pose = frame_pose(name)
+        used.add(bodies[body])
+        xf = UsdGeom.Xform.Define(st, bodies[body].AppendChild(name))
+        xf.AddTransformOp().Set(pose)
         return xf.GetPath()
 
     imu = st.DefinePrim(frame('imu_link').AppendChild('imu'), 'IsaacImuSensor')  # waffle.vopencr (OpenCR IMU chip)
@@ -198,8 +203,9 @@ def write_sensors(path):
         prim.CreateAttribute('ros:latency_s', Sdf.ValueTypeNames.Float).Set(CAMERA_LATENCY)
         for attr, (kind, value) in extra.items():
             prim.CreateAttribute(attr, getattr(Sdf.ValueTypeNames, kind)).Set(value)
-    for p in (ROOT, f'{ROOT}/Geometry', body):  # Define() made the ancestors defs; they only add to base.usda
-        st.GetPrimAtPath(p).SetSpecifier(Sdf.SpecifierOver)
+    for body in used:  # Define() made the bodies and their ancestors defs; they only add to base.usda
+        for p in body.GetPrefixes():
+            st.GetPrimAtPath(p).SetSpecifier(Sdf.SpecifierOver)
     st.GetRootLayer().Save()
 
 try:
@@ -279,6 +285,8 @@ try:
     looks = Sdf.Layer.FindOrOpen(str(OUT / 'payloads' / 'materials.usda'))
     for name, (color, metallic, roughness) in LOOKS.items():
         mat = looks.GetPrimAtPath(f'/Materials/{name}')
+        if mat is None:  # merged into a same-colour material
+            continue
         mat.attributes['inputs:diffuseColor'].default = Gf.Vec3f(*color)
         mat.attributes['inputs:metallic'].default = metallic
         mat.attributes['inputs:roughness'].default = roughness
