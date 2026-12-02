@@ -115,9 +115,10 @@ CAMERAS = {'camera_color_optical_frame': ((606.29, 605.92, 323.38, 240.73), [('/
 CAMERA_PRIM = 'd435'  # the camera prim's name under its frame (what the viewport's camera list shows)
 # The real D435 runs 640x480 at 15 fps (team choice, 2026-12-02; robot.launch.py realsense profiles)
 CAMERA_SIZE, CAMERA_RATE, CAMERA_CLIP = (640, 480), 15.0, (0.1, 10.0)
-# Image stamp -> delivery on the real D435 (realsense2_camera, USB 3, laptop): 35 ms longer than /joint_states
-# (measure/, 2026-11-29; 58 ms with the bringup on the Pi). waffle.sensors holds each frame this long, stamp kept.
-CAMERA_LATENCY = 0.035  # s
+# Image stamp -> delivery on the real D435, longer than /joint_states: 83 ms with the wrist D435 on the Pi bringup at
+# 15 fps (measure/bags/2026-12-02_152844_arm, one run on a poor Wi-Fi); at 30 fps it was 58 ms on the Pi and 35 ms on
+# the laptop (2026-11-29). waffle.sensors holds each frame this long, stamp kept.
+CAMERA_LATENCY = 0.083  # s
 # ICM-20648 as the firmware configures it (gyro DLPF 51 Hz, accel 50 Hz): white noise = datasheet noise density x
 # sqrt(bandwidth) (0.015 dps/sqrt(Hz), 230 ug/sqrt(Hz)); gyro bias = datasheet initial tolerance (+-5 dps) taken as
 # 3 sigma, drawn once per board power-on (the firmware's boot calibration removes it, as on the robot). Accelerometer
