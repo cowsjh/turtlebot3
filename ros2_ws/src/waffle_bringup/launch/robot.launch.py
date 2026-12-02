@@ -106,8 +106,9 @@ def start(context):
                     'rgb_camera.color_profile': '640,480,15', 'depth_module.depth_profile': '640,480,15',
                     'depth_module.infra_profile': '640,480,15',
                     'enable_infra1': str(stereo).lower(), 'enable_infra2': str(stereo).lower(),
-                    # emitter off: the IR pattern spoils stereo matching
-                    'config_file': str(Path(share('waffle_bringup')) / 'config/d435_stereo.yaml') if stereo else "''",
+                    # compressed formats (color JPEG, depth PNG); stereo also turns the IR emitter off (its pattern spoils
+                    # stereo matching)
+                    'config_file': str(Path(share('waffle_bringup')) / f"config/{'d435_stereo' if stereo else 'd435'}.yaml"),
                 }.items()),
         ]
     return nodes

@@ -1,1 +1,5 @@
+# d435.yaml plus the stereo setting (robot.launch.py stereo:=true); keep the compressed formats in step with d435.yaml.
+camera.color.image_raw.compressed.format: jpeg
+camera.aligned_depth_to_color.image_raw.compressed.format: png
+camera.depth.image_rect_raw.compressed.format: png
 depth_module.emitter_enabled: 0
