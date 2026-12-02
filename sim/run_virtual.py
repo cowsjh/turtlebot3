@@ -56,7 +56,7 @@ try:
     # and of ros2_control. Everything robot-side runs on that physics time (/clock, use_sim_time), so a slow update
     # (GUI, cameras) slows the run down but does not change the robot's timing.
     if args.shadow:  # nothing to simulate (the real state is written in): physics and updates at 60 Hz, enough for
-        # the 30 Hz camera and the 10 Hz LiDAR, a third of the 200 Hz cost of moving links into Fabric and the renderer
+        # the 15 Hz camera and the 10 Hz LiDAR, a third of the 200 Hz cost of moving links into Fabric and the renderer
         from pxr import UsdPhysics
         stage = omni.usd.get_context().get_stage()
         physics = next(p for p in stage.Traverse() if p.IsA(UsdPhysics.Scene))

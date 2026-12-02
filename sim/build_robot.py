@@ -113,7 +113,8 @@ DEPTH_NOISE = {'noise:depth_k_per_m': ('Float', 0.08 / (385.0 * 0.05))}
 CAMERAS = {'camera_color_optical_frame': ((606.29, 605.92, 323.38, 240.73), [('/camera/color/image_raw', 'rgb8', None),
                                                   ('/camera/aligned_depth_to_color/image_raw', '16UC1', None)], DEPTH_NOISE)}
 CAMERA_PRIM = 'd435'  # the camera prim's name under its frame (what the viewport's camera list shows)
-CAMERA_SIZE, CAMERA_RATE, CAMERA_CLIP = (640, 480), 30.0, (0.1, 10.0)
+# The real D435 runs 640x480 at 15 fps (team choice, 2026-12-02; robot.launch.py realsense profiles)
+CAMERA_SIZE, CAMERA_RATE, CAMERA_CLIP = (640, 480), 15.0, (0.1, 10.0)
 # Image stamp -> delivery on the real D435 (realsense2_camera, USB 3, laptop): 35 ms longer than /joint_states
 # (measure/, 2026-11-29; 58 ms with the bringup on the Pi). waffle.sensors holds each frame this long, stamp kept.
 CAMERA_LATENCY = 0.035  # s

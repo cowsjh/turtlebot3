@@ -105,7 +105,7 @@ GUI로 실행 (기본 씬 `on_the_box`):
 | `/clock` | 가상 OpenCR의 보드 시계(물리 시간)를 `waffle.sensors`가 앱 갱신마다(10 ms) 센서 메시지 바로 앞에 publish. stamp가 `/clock`보다 앞서지 않는다. Stop → Play에도 되돌아가지 않는다 |
 | 가상 OpenCR 펌웨어 | 물리 시간 (millis, 서보 profile, 10 ms 서보 read) |
 | `mode:=virtual` bringup, MoveIt | `use_sim_time` (controller_manager 100 Hz도 sim 시간 기준) |
-| LiDAR·카메라 stamp와 주기 | 물리 시간 (카메라는 30/40 ms가 번갈아 평균 30 Hz) |
+| LiDAR·카메라 stamp와 주기 | 물리 시간 (카메라는 60/70 ms가 번갈아 평균 15 Hz) |
 
 그래서 GUI나 카메라 렌더링 때문에 Isaac이 실시간보다 느려도 로봇 쪽 타이밍은 실물과 같다. 느려진 만큼 전체가 천천히 돌 뿐이다. 실제 속도는 `run_virtual.py`가 10초마다 찍는 `real-time factor`로 본다. 기본은 실시간을 넘지 않고, `--fast`를 주면 상한 없이 돈다.
 
@@ -197,7 +197,7 @@ LiDAR (10 Hz):
 ros2 topic hz /scan
 ```
 
-카메라 (30 Hz, 구독해야 렌더링 시작):
+카메라 (15 Hz, 구독해야 렌더링 시작):
 
 ```bash
 ros2 topic hz /camera/color/image_raw
@@ -248,17 +248,17 @@ Pi(`pa09`)에서 bringup을 돌리고, PC는 같은 domain으로 붙는다(`~/au
 Pi 처음 설치:
 
 ```bash
-git clone https://github.com/cowsjh/virtual-waffle-rmx52.git ~/waffle-rmx52 && cd ~/waffle-rmx52/ros2_ws && source /opt/ros/lyrical/setup.bash && colcon build
+git clone https://github.com/cowsjh/virtual-waffle-rmx52.git ~/git/virtual-waffle-rmx52 && cd ~/git/virtual-waffle-rmx52/ros2_ws && source /opt/ros/lyrical/setup.bash && colcon build
 ```
 
 갱신 (패키지 이름이 바뀐 뒤에는 `build install log`를 지우고 빌드한다):
 
 ```bash
-cd ~/waffle-rmx52 && git pull && cd ros2_ws && source /opt/ros/lyrical/setup.bash && colcon build
+cd ~/git/virtual-waffle-rmx52 && git pull && cd ros2_ws && source /opt/ros/lyrical/setup.bash && colcon build
 ```
 
 ```bash
-source ~/waffle-rmx52/ros2_ws/install/setup.bash && ros2 launch waffle_bringup robot.launch.py
+source ~/git/virtual-waffle-rmx52/ros2_ws/install/setup.bash && ros2 launch waffle_bringup robot.launch.py
 ```
 
 실물과 가상 봇을 같은 명령으로 나란히 돌려 비교하려면 [twin/README.md](twin/README.md)의 Parallel mode(`twin/parallel_on_box.sh`)를 쓴다. 실물 topic은 Wi-Fi를 건너서 수백 ms씩 몰려 올 수 있다(twin/README.md "Wi-Fi").

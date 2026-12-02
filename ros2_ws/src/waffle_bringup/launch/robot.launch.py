@@ -103,8 +103,8 @@ def start(context):
                 launch_arguments={
                     'camera_namespace': '', 'camera_name': 'camera', 'align_depth.enable': 'true', 'log_level': 'warn',
                     'enable_sync': 'true',
-                    'rgb_camera.color_profile': '640,480,30', 'depth_module.depth_profile': '640,480,30',
-                    'depth_module.infra_profile': '640,480,30',
+                    'rgb_camera.color_profile': '640,480,15', 'depth_module.depth_profile': '640,480,15',
+                    'depth_module.infra_profile': '640,480,15',
                     'enable_infra1': str(stereo).lower(), 'enable_infra2': str(stereo).lower(),
                     # emitter off: the IR pattern spoils stereo matching
                     'config_file': str(Path(share('waffle_bringup')) / 'config/d435_stereo.yaml') if stereo else "''",
