@@ -28,7 +28,7 @@ flowchart LR
     end
     subgraph ROS["ROS 2 topic"]
         T1["/cmd_vel · /odom · /imu<br/>/joint_states · arm/gripper controller"]
-        T2["/clock · /scan · /camera/color/image_raw<br/>/camera/aligned_depth_to_color/image_raw · /tf_static"]
+        T2["/clock · /scan · /camera/color/image_raw<br/>/camera/aligned_depth_to_color/image_raw<br/>/pi_camera/image_raw · /tf_static"]
     end
     OPENCR <-->|"PTY /tmp/vopencr<br/>DYNAMIXEL Protocol 2.0"| HW
     HW <--> T1
@@ -136,7 +136,7 @@ source ros2_ws/install/setup.bash
 | `mode:=` | OpenCR | LiDAR·D435 |
 | --- | --- | --- |
 | `virtual` | Isaac 가상 보드 `/tmp/vopencr`, `use_sim_time` | Isaac `waffle.sensors` |
-| `hardware` (기본) | 실물 `/dev/ttyACM0` (`opencr_port:=`) | `coin_d4_driver` (`lidar_port:=`, 기본 `/dev/ttyUSB0`), `realsense2_camera` |
+| `hardware` (기본) | 실물 `/dev/ttyACM0` (`opencr_port:=`) | `coin_d4_driver` (`lidar_port:=`, 기본 `/dev/ttyUSB0`), `realsense2_camera`, Pi camera `camera_ros` |
 | `mock` | 없음 (mock_components, IMU 없음) | 없음 |
 
 Isaac 가상 봇:
@@ -207,6 +207,10 @@ ros2 topic hz /camera/color/image_raw
 ros2 topic hz /camera/aligned_depth_to_color/image_raw
 ```
 
+```bash
+ros2 topic hz /pi_camera/image_raw
+```
+
 IMU (정지 시 linear_acceleration z ≈ 9.8, angular_velocity는 0: 펌웨어가 0.18°/s 이하를 0으로 자른다):
 
 ```bash
@@ -246,6 +250,12 @@ ros2 action send_goal /gripper_controller/follow_joint_trajectory control_msgs/a
 Pi(`pa09`)에서 bringup을 돌리고, PC는 같은 domain으로 붙는다(`~/autobot_env`: Fast DDS, domain 8, Pi를 static peer로).
 
 Pi 처음 설치:
+
+Pi camera driver(`camera_ros`, libcamera 기반). 설치 뒤 `cam -l`(`libcamera-tools`)에 `imx219`가 보여야 한다:
+
+```bash
+sudo apt install ros-lyrical-camera-ros libcamera-tools
+```
 
 ```bash
 git clone https://github.com/cowsjh/virtual-waffle-rmx52.git ~/git/virtual-waffle-rmx52 && cd ~/git/virtual-waffle-rmx52/ros2_ws && source /opt/ros/lyrical/setup.bash && colcon build
