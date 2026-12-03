@@ -55,6 +55,7 @@ GUI, 기본 씬(`on_the_box`, 상자 위에서 바퀴가 떠 있음):
 | `~/IsaacSim_venv/bin/python sim/checks/grasp.py` | 3 cm 큐브를 잡아 들고 5초 유지. `CUBE_FRICTION=0.3`처럼 마찰을 바꿀 수 있다 |
 | `~/IsaacSim_venv/bin/python sim/checks/arm_hold.py` | stow와 수평 자세를 위·아래에서 접근해 유지할 때 관절 오차와 전류 |
 | `~/IsaacSim_venv/bin/python sim/checks/board.py` | Stop → Play 뒤 목표 자세·바퀴 encoder 유지, torque off/on |
+| `~/IsaacSim_venv/bin/python sim/checks/camera_board.py` | 두 카메라 앞에 체커보드를 놓고, 찾은 꼭짓점과 `camera_info` K로 투영한 위치의 차이 (2 px 안이면 OK, 2026-12-03 Pi 1.4 px, D435 0.7 px). ROS를 쓰니 `ROS_DOMAIN_ID`를 실물과 다르게 |
 
 현재 기준값(2026-12-01): `wheels.py` 바닥에서 팔 움직일 때 2.5 mm, 0.1 m/s 3초 289 mm, 목표 속도의 0.997.
 

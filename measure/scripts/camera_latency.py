@@ -1,12 +1,14 @@
 """Camera delivery delay on this machine: image stamp -> arrival, for the D435 and the Pi camera (measure/README.md 4).
 
-    python3 measure/scripts/camera_latency.py [seconds] [--depth N] [--ping HOST]
+    python3 measure/scripts/camera_latency.py [seconds] [--depth N] [--ping HOST] [--sim-time]
         seconds   default 60; the robot bringup running, robot still
         --depth   image subscription queue, default 10: every frame that arrives is counted, also those the Wi-Fi
                   delivers in a burst. 1 is what a latest-frame consumer (a policy, a viewer) gets: of a burst it keeps
                   the last frame only, so fewer frames and a delay biased to the least late one
         --ping    host to ping during the run, default the robot ($ROS_STATIC_PEERS, ~/autobot_env): the network's
                   round trip goes next to the result, since the delays follow the Wi-Fi of the moment
+        --sim-time against the Isaac virtual robot (mode:=virtual): arrival and duration on /clock, no ping; the
+                  delays should come out as the sim's ros:latency_s (sim/build_robot.py CAMERA_LATENCY)
 
 Listens, moves nothing. For each topic it takes arrival time minus header stamp. The robot's clock and this machine's
 are not the same clock, so each delay is also given against /joint_states (stamped by the board read, a small message
@@ -23,6 +25,7 @@ import sys
 
 import numpy as np
 import rclpy
+import rclpy.parameter
 from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, CompressedImage, JointState
 
@@ -44,15 +47,21 @@ def option(args, name, default):
 
 def main():
     args = sys.argv[1:]
+    sim_time = '--sim-time' in args
+    if sim_time:
+        args.remove('--sim-time')
     depth = int(option(args, '--depth', 10))
-    host = option(args, '--ping', (os.environ.get('ROS_STATIC_PEERS') or '').split(';')[0].strip())
+    host = option(args, '--ping', '' if sim_time else (os.environ.get('ROS_STATIC_PEERS') or '').split(';')[0].strip())
     duration = float(args[0]) if args else 60.0
     image_qos = QoSProfile(history=HistoryPolicy.KEEP_LAST, depth=depth, reliability=ReliabilityPolicy.BEST_EFFORT)
     # ping 5 times a second for the whole run; its summary line gives the round trip
     ping = subprocess.Popen(['ping', '-q', '-i', '0.2', '-w', str(int(duration)), host], stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True) if host else None
     rclpy.init()
-    node = rclpy.create_node('camera_latency')
+    node = rclpy.create_node('camera_latency', parameter_overrides=[rclpy.parameter.Parameter('use_sim_time', value=True)]
+                             if sim_time else [])
+    while sim_time and rclpy.ok() and node.get_clock().now().nanoseconds == 0:  # wait for the first /clock
+        rclpy.spin_once(node, timeout_sec=0.1)
     rows = {t: [] for t, _, _ in TOPICS}  # (stamp s, arrival s)
 
     def keep(topic):
