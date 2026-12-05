@@ -8,6 +8,8 @@ segments, so analyze.py can compute several items of measure/README.md from the 
                                             # tape readings, Enter skips; run it in a terminal)
     add --tape-only to drive for just the tape and spin parts
     python3 measure/scripts/run.py gripper  # nothing between the fingers, a caliper at hand (asks for six gaps)
+    python3 measure/scripts/run.py gripper_speed  # nothing between the fingers (about 30 s): open-close speed
+                                            # (measure/scripts/gripper_speed.py)
     python3 measure/scripts/run.py wheel_full  # wheels off the floor (about 2.5 min)
     python3 measure/scripts/run.py spin     # on a hard floor, a box on the robot's left within 1 m, 0.3 m clear
                                             # around (about 4 min): wheel separation (measure/scripts/spin.py)
@@ -41,6 +43,8 @@ Segments, in order:
                     stiffness and torque per ampere (measure/scripts/weight.py)
     gripper grip    the gripper at six joint positions from open to closed, then the gap between the finger pads on a
                     caliper (mm): finger travel per servo angle
+    gripper_speed gspeed fully open to closed and back, each commanded over GSPEED_T (faster than the servo can go),
+                    GSPEED_CYCLES times: the servo profile's top finger speed and the travel time
 """
 import json
 import math
@@ -98,6 +102,7 @@ WEIGHT_POSE = [0.0, 0.0, 0.0, 0.0]  # link3 up, link4-5 level forward: gravity l
 WEIGHT_SIDE = 0.1  # rad: the start offset of each approach on joint2-4 (+ = the gravity side, so moving back lifts)
 WEIGHT_CYCLES = 3
 GRIPPER_STEPS = (0.0229, 0.020, 0.015, 0.010, 0.005, 0.0, -0.0063)  # gripper_left_joint, m (URDF range)
+GSPEED_T, GSPEED_CYCLES = 0.1, 3  # s per commanded open/close (the servo profile limits the speed), round trips
 ACTIONS = ('/arm_controller/follow_joint_trajectory', '/gripper_controller/follow_joint_trajectory')
 TOPICS = ['/joint_states', '/arm_controller/controller_state', '/imu', '/odom', '/cmd_vel',
           '/camera/color/camera_info', '/rosout']  # camera_info carries the image stamps without the image data
@@ -401,13 +406,25 @@ class Run:
                                           '(mm, Enter skips): ')
         self.move([([0.0], [0.0], 2.0)], self.hand, ['gripper_left_joint'])
 
+    def gripper_speed(self):
+        open_, closed = GRIPPER_STEPS[0], GRIPPER_STEPS[-1]
+        self.move([([open_], [0.0], 2.0)], self.hand, ['gripper_left_joint'])
+        self.hold(1.0)
+        for _ in range(GSPEED_CYCLES):
+            for target in (closed, open_):
+                with self.segment('gspeed', target=target):
+                    # the controller may report the goal missed (the servo is slower); the bag has the motion
+                    self.move([([target], [0.0], GSPEED_T)], self.hand, ['gripper_left_joint'])
+                    self.hold(2.0)
+        self.move([([0.0], [0.0], 2.0)], self.hand, ['gripper_left_joint'])
+
 
 def main():
     args = sys.argv[1:]
     no_camera, sim_time, tape_only = '--no-camera' in args, '--sim-time' in args, '--tape-only' in args
     fanout = '--twin' in args
     args = [a for a in args if a not in ('--no-camera', '--sim-time', '--tape-only', '--twin')]
-    if args not in (['arm'], ['wheel'], ['stiction'], ['drive'], ['gripper'], ['wheel_full'], ['weight'], ['spin']):
+    if args not in (['arm'], ['wheel'], ['stiction'], ['drive'], ['gripper'], ['gripper_speed'], ['wheel_full'], ['weight'], ['spin']):
         sys.exit(__doc__)
     mode = args[0]
     topics = [t for t in TOPICS if not (no_camera and t.startswith('/camera'))] + (['/scan'] if mode == 'spin' else [])
@@ -456,6 +473,8 @@ def main():
             run.drive(moves=not tape_only)
         elif mode == 'gripper':
             run.gripper()
+        elif mode == 'gripper_speed':
+            run.gripper_speed()
         elif mode == 'weight':
             run.weight()
         elif mode == 'spin':
