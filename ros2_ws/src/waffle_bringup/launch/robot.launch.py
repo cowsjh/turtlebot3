@@ -14,7 +14,13 @@ diameter gives: 1.5 m out and back by odom measured 1.43 m on a tape (2026-12-03
 They also scrub through turns: wheel odom turned 12 % more than the LiDAR scan matching and the IMU gyro saw
 (2026-12-02 driving bags, radius multiplier 1.0). The turn goes with radius / separation, so the separation
 multiplier is 1.12 x 0.95 = 1.06. mode:=hardware defaults to these; the sim wheels neither sink nor scrub, so the
-other modes default to 1.0. Another floor needs its own values."""
+other modes default to 1.0. Another floor needs its own values.
+
+arm_sag_rad_per_nm: joint2 and joint3 bend under gravity behind their encoders, so the real arm sits below the pose
+the servos report. A tape from the floor to the fingertip at 12 poses (2026-12-04) put it 10-31 mm low, and a sag of
+3.14 and 2.94 deg per N m of gravity torque (joint2, joint3) left 1.4 mm rms. waffle_hardware reports the real pose and
+aims the servos above the commanded one by that much. mode:=hardware defaults to these; the virtual arm has no hidden
+sag, so the other modes default to 0."""
 import tempfile
 from pathlib import Path
 from xml.dom import minidom
@@ -64,6 +70,7 @@ def start(context):
     model = xacro.process_file(str(Path(share('waffle_description')) / 'urdf/waffle.urdf.xacro'), mappings={
         'mock': str(mode == 'mock').lower(),
         'opencr_port': arg('opencr_port') or {'virtual': '/tmp/vopencr'}.get(mode, '/dev/ttyACM0'),
+        'arm_sag': arg('arm_sag_rad_per_nm') or ('0.0548 0.0513' if mode == 'hardware' else '0 0'),
     })
     if mode == 'hardware':
         drop_driver_frames(model)
@@ -136,7 +143,10 @@ def start(context):
                  # libcamera picks XRGB8888 and the image goes out as bgra8)
                  # sensor_mode 1640:1232: the IMX219's full sensor read 2x2 binned (65 deg wide, up to 41 fps), scaled to
                  # 640x480 by the ISP. Left on auto, libcamera picks the 640x480 mode, a centre crop 26.5 deg wide.
+                 # orientation 180: the bracket hangs upside down under the plate since 2026-12-04 (model/waffle.urdf);
+                 # the sensor reads out flipped (hflip + vflip), so the image comes out upright at no CPU cost
                  parameters=[{'camera': 0, 'format': 'BGR888', 'sensor_mode': '1640:1232', 'width': 640, 'height': 480,
+                              'orientation': 180,
                               'frame_id': 'pi_camera_optical_frame',
                               'camera_info_url': 'file://' + str(Path(share('waffle_bringup')) / 'config/pi_camera.yaml'),
                               'FrameDurationLimits': [66666, 66666],  # us per frame: 15 fps
@@ -160,6 +170,8 @@ def generate_launch_description():
                               description='empty: 0.95 for mode:=hardware (lab floor), 1.0 otherwise'),
         DeclareLaunchArgument('wheel_separation_multiplier', default_value='',
                               description='empty: 1.06 for mode:=hardware (lab floor), 1.0 otherwise'),
+        DeclareLaunchArgument('arm_sag_rad_per_nm', default_value='',
+                              description="empty: '0.0548 0.0513' (joint2 joint3) for mode:=hardware, '0 0' otherwise"),
         DeclareLaunchArgument('use_sim_time', default_value='true',
                               description="mode:=virtual only: Isaac's /clock; false for the board without Isaac"),
         OpaqueFunction(function=start),
